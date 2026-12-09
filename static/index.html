@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#121212">
+  <title>Альянс Алтын · Лагеря</title>
+  <link rel="icon" href="brand/favicon-color.svg" type="image/svg+xml">
+  <link rel="preload" href="fonts/Onest-VariableFont_wght.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <div id="root"></div>
+  <div class="offline-bar" id="offline" role="alert">
+    <svg class="ico" viewBox="0 0 24 24"><path d="M2 2l20 20M8.5 16.5a5 5 0 0 1 7 0M2 8.8a15 15 0 0 1 4.2-2.7M10.7 5.1A15 15 0 0 1 22 8.8M5 12.6a10 10 0 0 1 5.2-2.8M19 12.6a10 10 0 0 0-2-1.4M12 20h.01"/></svg>
+    <span>Нет связи с сервером лагеря. Изменения не сохраняются, повторяем подключение…</span>
+  </div>
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+  <noscript>Для работы системы включите JavaScript в браузере.</noscript>
+  <script src="app.js"></script>
+</body>
+</html>

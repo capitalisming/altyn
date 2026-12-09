@@ -1,0 +1,7 @@
+{
+  "name": "Альянс Алтын · Лагеря",
+  "image": "mcr.microsoft.com/devcontainers/python:3.12",
+  "forwardPorts": [8080],
+  "portsAttributes": { "8080": { "label": "Лагеря", "onAutoForward": "openBrowser" } },
+  "postStartCommand": "nohup python3 server.py > /tmp/altyn.log 2>&1 &"
+}
