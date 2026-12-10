@@ -14,6 +14,7 @@
 import csv
 import datetime as dt
 import hashlib
+import hmac
 import io
 import json
 import mimetypes
@@ -42,6 +43,13 @@ GUEST_BUILDING = "П4"
 # назначение корпусов, Приложение 1 кейса
 BUILDING_NAMES = {"П1": "инженеры и руководители", "П2": "фабрика, энергетика, ремонт", "П3": "транспорт и хозслужба",
                   "П4": "гости и подрядчики", "Л1": "рудник, дневная смена", "Л2": "рудник, ночная смена"}
+
+
+CAMP_LABELS = {CAMP_L: "Рудничный лагерь"}
+
+
+def camp_label(c):
+    return CAMP_LABELS.get(c, c)
 
 
 def bname(b):
@@ -164,7 +172,7 @@ CREATE TABLE IF NOT EXISTS imports(
   id INTEGER PRIMARY KEY, filename TEXT, sha TEXT, created TEXT, status TEXT, policy TEXT, arrival_date TEXT,
   raw BLOB, mapping TEXT, plan TEXT, summary TEXT, committed TEXT, actor TEXT);
 CREATE TABLE IF NOT EXISTS journal(
-  id INTEGER PRIMARY KEY, ts TEXT, actor TEXT, action TEXT, details TEXT);
+  id INTEGER PRIMARY KEY, ts TEXT, actor TEXT, action TEXT, details TEXT, prev TEXT, hash TEXT);
 CREATE TABLE IF NOT EXISTS auth(
   token TEXT PRIMARY KEY, role TEXT, tab TEXT, name TEXT, camp TEXT, created TEXT);
 """
@@ -179,6 +187,10 @@ def init_db(reset=False):
                 os.remove(DB_PATH + suffix)
     con = connect()
     con.executescript(SCHEMA)
+    cols = {r["name"] for r in con.execute("PRAGMA table_info(journal)")}
+    for c in ("prev", "hash"):
+        if c not in cols:
+            con.execute(f"ALTER TABLE journal ADD COLUMN {c} TEXT")
     if one(con, "SELECT count(*) n FROM employees")["n"] == 0:
         seed(con)
     ensure_sessions(con)
@@ -216,8 +228,7 @@ def seed(con):
     for r in read_csv("спорт_расписание.csv"):
         con.execute("INSERT INTO schedule(dow,start,end,facility_id,type) VALUES(?,?,?,?,?)", (
             DOW[r["День"]], r["Начало"], r["Конец"], fac[(r["Объект"], r["Лагерь"])], r["Тип"]))
-    con.execute("INSERT INTO journal(ts,actor,action,details) VALUES(?,?,?,?)",
-                (now_ts().isoformat(), "Система", "Загрузка данных", "Справочники и заселение на 10.12.2026 загружены из CSV"))
+    journal(con, "Система", "Загрузка данных", "Справочники и заселение на 10.12.2026 загружены из CSV")
     con.execute("COMMIT")
 
 
@@ -234,9 +245,103 @@ def ensure_sessions(con, days=14):
     con.execute("COMMIT")
 
 
+def _jhash(prev, ts, actor, action, details):
+    return hashlib.sha256(f"{prev}|{ts}|{actor}|{action}|{details}".encode("utf-8")).hexdigest()
+
+
 def journal(con, actor, action, details):
-    con.execute("INSERT INTO journal(ts,actor,action,details) VALUES(?,?,?,?)",
-                (now_ts().isoformat(), actor, action, details))
+    """Запись в журнал. Каждая запись хранит хэш предыдущей, поэтому правка или удаление задним числом видны (GET /api/journal/verify)."""
+    own = not con.in_transaction
+    if own:
+        con.execute("BEGIN IMMEDIATE")
+    try:
+        last = one(con, "SELECT hash FROM journal WHERE hash IS NOT NULL ORDER BY id DESC LIMIT 1")
+        prev = last["hash"] if last else ""
+        ts = now_ts().isoformat()
+        con.execute("INSERT INTO journal(ts,actor,action,details,prev,hash) VALUES(?,?,?,?,?,?)",
+                    (ts, actor, action, details, prev, _jhash(prev, ts, actor, action, details)))
+        if own:
+            con.execute("COMMIT")
+    except Exception:
+        if own and con.in_transaction:
+            con.execute("ROLLBACK")
+        raise
+
+
+def journal_verify(con):
+    prev, n, legacy = "", 0, 0
+    for r in con.execute("SELECT * FROM journal ORDER BY id"):
+        if r["hash"] is None:
+            legacy += 1
+            continue
+        if r["prev"] != prev or r["hash"] != _jhash(r["prev"], r["ts"], r["actor"], r["action"], r["details"]):
+            return {"ok": False, "checked": n, "broken_at": r["id"], "legacy": legacy,
+                    "message": f"Запись № {r['id']} изменена или удалена"}
+        prev, n = r["hash"], n + 1
+    return {"ok": True, "checked": n, "legacy": legacy, "message": f"Журнал цел: проверено записей — {n}"}
+
+
+# ───────────────────────────── резервные копии ─────────────────────────────
+
+BACKUP_DIR = os.environ.get("ALTYN_BACKUPS", os.path.join(ROOT, "backups"))
+BACKUP_KEEP = 20
+
+
+def make_backup(label="auto"):
+    """Согласованная копия базы без остановки сервера (SQLite backup API)."""
+    os.makedirs(BACKUP_DIR, exist_ok=True)
+    name = f"altyn-{time.strftime('%Y%m%d-%H%M%S')}-{label}.db"
+    dest = os.path.join(BACKUP_DIR, name)
+    src, dst = sqlite3.connect(DB_PATH, timeout=15), sqlite3.connect(dest)
+    try:
+        src.backup(dst)
+    finally:
+        dst.close()
+        src.close()
+    files = sorted(f for f in os.listdir(BACKUP_DIR) if f.startswith("altyn-") and f.endswith(".db"))
+    for old in files[:-BACKUP_KEEP]:
+        os.remove(os.path.join(BACKUP_DIR, old))
+    return {"name": name, "bytes": os.path.getsize(dest)}
+
+
+def list_backups():
+    if not os.path.isdir(BACKUP_DIR):
+        return []
+    out = []
+    for f in sorted(os.listdir(BACKUP_DIR), reverse=True):
+        if f.startswith("altyn-") and f.endswith(".db"):
+            out.append({"name": f, "bytes": os.path.getsize(os.path.join(BACKUP_DIR, f))})
+    return out
+
+
+def restore_backup(path):
+    """Только при остановленном сервере: текущая база сохраняется как pre-restore, затем подменяется копией."""
+    test = sqlite3.connect(path)
+    try:
+        if test.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+            raise SystemExit("Копия повреждена, восстановление отменено")
+    finally:
+        test.close()
+    if os.path.exists(DB_PATH):
+        make_backup("pre-restore")
+    for suffix in ("-wal", "-shm"):
+        if os.path.exists(DB_PATH + suffix):
+            os.remove(DB_PATH + suffix)
+    src, dst = sqlite3.connect(path), sqlite3.connect(DB_PATH)
+    try:
+        src.backup(dst)
+    finally:
+        dst.close()
+        src.close()
+
+
+def _backup_loop(minutes):
+    while True:
+        time.sleep(minutes * 60)
+        try:
+            make_backup("auto")
+        except Exception as e:  # noqa
+            print("Резервная копия не создана:", e, flush=True)
 
 
 # ───────────────────────────── фонд и проживание ─────────────────────────────
@@ -394,9 +499,9 @@ def explain_stats(stats, total):
 def unplaced_reason(person, stats, total, fund):
     camp_rooms = [r for r in fund.rooms.values() if r["camp"] == person["camp"]]
     if total == 0:
-        return "NO_CAMP", f"В «{person['camp']}» нет кроватей"
+        return "NO_CAMP", f"В «{camp_label(person['camp'])}» нет кроватей"
     if person["sex"] == "Ж" and not any(r["women"] for r in camp_rooms):
-        return "NO_WOMEN_FLOOR_IN_CAMP", (f"В «{person['camp']}» нет женского этажа. Правила 1 и 4 несовместимы, "
+        return "NO_WOMEN_FLOOR_IN_CAMP", (f"В «{camp_label(person['camp'])}» нет женского этажа. Правила 1 и 4 несовместимы, "
                                          "решение принимает комендант")
     if person["sex"] == "Ж":
         return "NO_WOMEN_FLOOR_BED", "Нет свободной кровати на женском этаже (корпус П3) в даты вахты"
@@ -987,7 +1092,7 @@ def sandbox(con, body):
                               "records": list((parsed["arrivals"] or {}).get("records", [])) + [rec]}
         new = build_plan(con, parsed, policy)
         out["person"] = next(x for x in new["arrivals"] if x["tab"] == SANDBOX_TAB)
-        out["title"] = "Сотрудница в «Лагерь 2700»"
+        out["title"] = "Сотрудница в Рудничном лагере"
         return out
     if preset == "guest":
         d = body.get("date") or iso(TODAY + dt.timedelta(days=4))
@@ -1352,7 +1457,7 @@ def book(con, user, session_id):
     if not stay:
         raise ApiError(409, "NOT_ON_SITE", "В эту дату вы не на вахте. Запись доступна только на дни проживания в лагере")
     if stay["camp"] != s["camp"]:
-        raise ApiError(403, "OTHER_CAMP", f"Занятие в «{s['camp']}», а вы живёте в «{stay['camp']}»")
+        raise ApiError(403, "OTHER_CAMP", f"Занятие в «{camp_label(s['camp'])}», а вы живёте в «{camp_label(stay['camp'])}»")
     con.execute("BEGIN IMMEDIATE")
     try:
         existing = one(con, "SELECT * FROM bookings WHERE session_id=? AND tab=?", (session_id, tab))
@@ -1438,6 +1543,35 @@ def set_attendance(con, user, booking_id, attended):
     return {"ok": True}
 
 
+DEVICE_KEY = os.environ.get("ALTYN_DEVICE_KEY", "altyn-demo-device")
+
+
+def device_pass(con, key, body):
+    """Проход человека через терминал «Взгляд»: ставит отметку посещения по записи на сегодня. Ключ устройства — заголовок X-Device-Key."""
+    if not hmac.compare_digest(str(key or ""), DEVICE_KEY):
+        raise ApiError(401, "DEVICE_KEY", "Неверный ключ устройства")
+    tab = str(body.get("tab", "")).strip()
+    e = one(con, "SELECT * FROM employees WHERE tab=?", (tab,))
+    if not e:
+        raise ApiError(404, "NO_EMPLOYEE", f"Табельный № «{tab}» не найден")
+    name = str(body.get("facility") or "")
+    f = one(con, "SELECT * FROM facilities WHERE name=? AND camp=?", (name, body.get("camp") or e["camp"]))
+    if not f:
+        raise ApiError(404, "NO_FACILITY", f"Объект «{name}» не найден")
+    now = now_ts()
+    cand = rows(con, "SELECT b.id, b.attended, s.id sid, s.start, s.end FROM bookings b JOIN sessions s ON s.id=b.session_id "
+                     "WHERE b.tab=? AND b.status='booked' AND s.facility_id=? AND s.date=?", (tab, f["id"], iso(TODAY)))
+    cand.sort(key=lambda c: abs((dt.datetime.fromisoformat(f"{iso(TODAY)}T{c['start']}") - now).total_seconds()))
+    if cand:
+        c = cand[0]
+        con.execute("UPDATE bookings SET attended=1, updated=? WHERE id=?", (now.isoformat(), c["id"]))
+        journal(con, "Терминал «Взгляд»", "Проход по взгляду", f"{e['fio']}, {name} {c['start']}–{c['end']}: явка отмечена")
+        return {"result": "attended", "fio": e["fio"], "tab": tab, "facility": name, "start": c["start"], "end": c["end"],
+                "already": c["attended"] == 1}
+    journal(con, "Терминал «Взгляд»", "Проход без записи", f"{e['fio']}, {name}: записи на сегодня нет")
+    return {"result": "no_booking", "fio": e["fio"], "tab": tab, "facility": name}
+
+
 def walk_in(con, user, session_id, tab):
     s = _session(con, session_id)
     allowed = instructor_facilities(con, user)
@@ -1448,7 +1582,7 @@ def walk_in(con, user, session_id, tab):
         raise ApiError(404, "NO_EMPLOYEE", f"Сотрудник № {tab} не найден")
     stay = on_site(con, tab, s["date"])
     if not stay or stay["camp"] != s["camp"]:
-        raise ApiError(409, "NOT_ON_SITE", f"№ {tab} в эту дату не проживает в «{s['camp']}»")
+        raise ApiError(409, "NOT_ON_SITE", f"№ {tab} в эту дату не проживает в «{camp_label(s['camp'])}»")
     con.execute("BEGIN IMMEDIATE")
     try:
         existing = one(con, "SELECT * FROM bookings WHERE session_id=? AND tab=?", (session_id, tab))
@@ -1875,7 +2009,8 @@ class Handler(BaseHTTPRequestHandler):
         if not raw:
             return {}
         try:
-            return json.loads(raw)
+            self._json_cache = json.loads(raw)
+            return self._json_cache
         except ValueError:
             raise ApiError(400, "BAD_JSON", "Некорректный запрос")
 
@@ -1893,6 +2028,7 @@ class Handler(BaseHTTPRequestHandler):
         if not url.path.startswith("/api/"):
             return self._static(url.path)
         con = connect()
+        self._json_cache = None
         try:
             q = {k: v[0] for k, v in parse_qs(url.query).items()}
             result = self._route(con, method, url.path, q)
@@ -1922,6 +2058,40 @@ class Handler(BaseHTTPRequestHandler):
             con.close()
 
     def _route(self, con, method, path, q):
+        try:
+            result = self._route_inner(con, method, path, q)
+        except ApiError as e:
+            if e.status == 403 and not con.in_transaction:
+                u = self._user(con)
+                if u:
+                    journal(con, u["name"], "Отказ в доступе", f"{method} {path}: {e.message}")
+            raise
+        if method == "POST":
+            self._audit(con, path, result)
+        return result
+
+    def _audit(self, con, path, result):
+        p = path[len("/api/"):].strip("/").split("/")
+        u = self._user(con)
+        try:
+            if p[0] == "login" and isinstance(result, dict) and result.get("user"):
+                us = result["user"]
+                journal(con, us["name"], "Вход", f"роль «{us['role_name']}»")
+            elif not u:
+                return
+            elif p[0] == "requests" and len(p) == 1:
+                journal(con, u["name"], "Заявка создана", f"№ {result.get('id', '')}")
+            elif p[0] == "requests" and len(p) == 3 and p[2] == "action":
+                b = self._json_cache or {}
+                journal(con, u["name"], "Заявка: действие", f"№ {p[1]}, {b.get('action', '')}")
+            elif p[0] == "sport" and len(p) == 2 and p[1] in ("book", "cancel", "attendance", "walkin"):
+                b = self._json_cache or {}
+                names = {"book": "Запись на занятие", "cancel": "Отмена записи", "attendance": "Отметка посещения", "walkin": "Допуск без записи"}
+                journal(con, u["name"], names[p[1]], json.dumps(b, ensure_ascii=False)[:200])
+        except Exception as e:  # noqa
+            print("Журнал: не записано:", e, flush=True)
+
+    def _route_inner(self, con, method, path, q):
         p = path[len("/api/"):].strip("/").split("/")
         user = self._user(con)
         key = (method, p[0])
@@ -1936,6 +2106,8 @@ class Handler(BaseHTTPRequestHandler):
             if user:
                 con.execute("DELETE FROM auth WHERE token=?", (self.headers["Authorization"][7:],))
             return {"ok": True}
+        if key == ("POST", "device") and len(p) == 2 and p[1] == "pass":
+            return device_pass(con, self.headers.get("X-Device-Key"), self._json())
         need(user, None)
         if key == ("GET", "me"):
             return me(con, user)
@@ -1964,9 +2136,21 @@ class Handler(BaseHTTPRequestHandler):
         if key == ("GET", "people"):
             need(user, "people")
             return search_people(con, q.get("q"))
+        if key == ("GET", "journal") and len(p) == 2 and p[1] == "verify":
+            need(user, "journal")
+            return journal_verify(con)
         if key == ("GET", "journal"):
             need(user, "journal")
-            return rows(con, "SELECT * FROM journal ORDER BY id DESC LIMIT 100")
+            return rows(con, "SELECT id,ts,actor,action,details,substr(hash,1,12) hash FROM journal ORDER BY id DESC LIMIT ?",
+                        (min(int(q.get("limit", 100)), 500),))
+        if key == ("GET", "backups"):
+            need(user, "journal")
+            return list_backups()
+        if key == ("POST", "backups"):
+            need(user, "journal")
+            res = make_backup("manual")
+            journal(con, user["name"], "Резервная копия", f"{res['name']}, {res['bytes']} байт")
+            return res
         if key == ("POST", "sandbox"):
             need(user, "imports")
             return sandbox(con, self._json())
@@ -2076,9 +2260,21 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "backup":
+        print(make_backup("manual"))
+        return
+    if len(sys.argv) > 2 and sys.argv[1] == "restore":
+        restore_backup(sys.argv[2])
+        print("База восстановлена из", sys.argv[2])
+        return
     mimetypes.add_type("font/ttf", ".ttf")
     mimetypes.add_type("application/javascript", ".js")
     init_db(reset=os.environ.get("ALTYN_RESET") == "1")
+    try:
+        make_backup("start")
+        threading.Thread(target=_backup_loop, args=(int(os.environ.get("ALTYN_BACKUP_MIN", "10")),), daemon=True).start()
+    except Exception as e:  # noqa
+        print("Резервное копирование не запущено:", e, flush=True)
     ThreadingHTTPServer.request_queue_size = 256   # всплеск одновременных запросов (запись на последнее место)
     ThreadingHTTPServer.daemon_threads = True
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)

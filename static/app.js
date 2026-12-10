@@ -27,7 +27,7 @@ const CAMP_P = 'Пионерский лагерь', CAMP_L = 'Лагерь 2700'
 // Лагеря: официальные названия и высота.
 const CAMP_INFO = {
   [CAMP_P]: { name: 'Пионерский лагерь', short: 'Пионерский', sub: '1800 м', alt: '1800 м' },
-  [CAMP_L]: { name: 'Лагерь 2700', short: 'Лагерь 2700', sub: '2700 м', alt: '2700 м' },
+  [CAMP_L]: { name: 'Рудничный лагерь', short: 'Рудничный', sub: '2700 м', alt: '2700 м' },
 };
 const campShort = c => CAMP_INFO[c]?.short || c;
 const campName = c => CAMP_INFO[c]?.name || c;
@@ -105,16 +105,16 @@ const S = {
 
 const NAV = {
   worker: [['home', 'Моя вахта', 'home'], ['sport', 'Спорт', 'dumbbell'], ['requests', 'Заявки', 'wrench']],
-  commandant: [['overview', 'Обзор', 'gauge'], ['rooms', 'Комнаты', 'bed'], ['allocation', 'Расселение', 'users'], ['requests', 'Заявки', 'wrench'], ['stats', 'Спорт', 'dumbbell']],
+  commandant: [['overview', 'Обзор', 'gauge'], ['rooms', 'Комнаты', 'bed'], ['allocation', 'Расселение', 'users'], ['requests', 'Заявки', 'wrench'], ['stats', 'Спорт', 'dumbbell'], ['journal', 'Журнал', 'shield']],
   master: [['requests', 'Заявки', 'wrench'], ['rooms', 'Комнаты', 'bed']],
   instructor: [['sport', 'Занятия', 'dumbbell'], ['stats', 'Посещаемость', 'chart']],
-  manager: [['overview', 'Обзор', 'gauge'], ['rooms', 'Комнаты', 'bed'], ['requests', 'Заявки', 'wrench'], ['stats', 'Спорт', 'dumbbell']],
+  manager: [['overview', 'Обзор', 'gauge'], ['rooms', 'Комнаты', 'bed'], ['requests', 'Заявки', 'wrench'], ['stats', 'Спорт', 'dumbbell'], ['journal', 'Журнал', 'shield']],
 };
 const TITLES = {
   home: ['Моя вахта', 'Комната, даты и записи'], overview: ['Обзор', 'Оперативная обстановка двух лагерей'],
   rooms: ['Комнаты', 'Жилой фонд и занятость'], allocation: ['Расселение', 'Загрузка списка и распределение'],
   requests: ['Заявки', 'Ремонт и неисправности'], sport: ['Спорт', 'Расписание и запись'],
-  stats: ['Спорт', 'Загрузка залов и посещаемость'], system: ['Дизайн-система', 'Токены и компоненты интерфейса'],
+  stats: ['Спорт', 'Загрузка залов и посещаемость'], journal: ['Журнал', 'Кто и что сделал в системе'], system: ['Дизайн-система', 'Токены и компоненты интерфейса'],
 };
 
 // ───────────────────────── API ─────────────────────────
@@ -309,8 +309,8 @@ function shell() {
   const initials = (u.name || '').split(' ').map(x => x[0]).slice(0, 2).join('').toUpperCase();
   $('#root').innerHTML = `<div class="app">
     <aside class="sidebar">
-      <a class="brand" href="#/${nav[0][0]}" aria-label="На главную"><img src="brand/logo-color-white.svg" alt="Альянс Алтын"><span>Вахтовые лагеря · Джеруй</span></a>
-      <nav class="nav" aria-label="Разделы">${nav.map(([p, l, i]) => `<a href="#/${p}" data-nav="${p}">${ic(i)}<span>${l}</span></a>`).join('')}</nav>
+      <a class="brand" href="#/${nav[0][0]}" aria-label="На главную"><img class="full" src="brand/logo-color-white.svg" alt="Альянс Алтын"><img class="mark" src="brand/favicon-color.svg" alt=""><span>Вахтовые лагеря · Джеруй</span></a>
+      <nav class="nav" aria-label="Разделы">${nav.map(([p, l, i]) => `<a href="#/${p}" data-nav="${p}" title="${l}">${ic(i)}<span>${l}</span></a>`).join('')}</nav>
       <div class="sidebar-foot">
         <div class="conn${S.online ? '' : ' off'}"><i></i><span>${S.online ? 'Сервер на связи' : 'Нет связи'}</span></div>
       </div>
@@ -351,14 +351,16 @@ async function route() {
   if (!p) { if (!page) return go(allowed[0]); }
   $$('[data-nav]').forEach(a => { if (a.dataset.nav !== p) a.removeAttribute('aria-current'); else a.setAttribute('aria-current', 'page'); });
   const el = $('#content');
-  el.onclick = null; el.oninput = null; el.onchange = null;
+  el.onclick = null; el.oninput = null; el.onchange = null; el.onkeydown = null;
+  el.classList.remove('enter'); void el.offsetWidth; el.classList.add('enter');
   const [title] = TITLES[p] || ['Нет доступа'];
   const tt = p === 'sport' && S.user.role === 'instructor' ? 'Занятия' : p === 'stats' && S.user.role === 'instructor' ? 'Посещаемость' : title;
-  $('#t-title').innerHTML = esc(tt) + (p === 'overview' ? '<span class="t-sub"> · Оперативная обстановка</span>' : '');
+  $('#t-title').textContent = tt;
   document.title = `${tt} · Альянс Алтын`;
+  if (S.lastPage !== p) { window.scrollTo(0, 0); S.lastPage = p; }
   const v = ++S.view;
   if (!p) { el.innerHTML = state('denied', 'Раздел недоступен', `Роль «${esc(S.user.role_name)}» не имеет доступа к этому разделу.`, `<a class="btn primary" href="#/${allowed[0]}">Перейти в «${nav[0][1]}»</a>`); return; }
-  const pages = { home: pHome, overview: pOverview, rooms: pRooms, allocation: pAllocation, requests: pRequests, sport: S.user.role === 'instructor' ? pInstructor : pSport, stats: pStats };
+  const pages = { home: pHome, overview: pOverview, rooms: pRooms, allocation: pAllocation, requests: pRequests, sport: S.user.role === 'instructor' ? pInstructor : pSport, stats: pStats, journal: pJournal };
   try {
     await pages[p](el, q, v);
   } catch (e) {
@@ -405,7 +407,7 @@ async function pLogin() {
       <img class="logo" src="brand/logo-color-white.svg" alt="Альянс Алтын">
       ${contourSvg()}
       <h1>Вахтовые лагеря рудника Джеруй</h1>
-      <div class="alt-scale"><div><b>1800<small>м</small></b><span>Пионерский лагерь</span></div><div><b>2700<small>м</small></b><span>Лагерь 2700</span></div></div>
+      <div class="alt-scale"><div><b>1800<small>м</small></b><span>Пионерский лагерь</span></div><div><b>2700<small>м</small></b><span>Рудничный лагерь</span></div></div>
     </section>
     <section class="login-form">
       <div><h1 style="font-size:28px">Вход</h1><p class="muted" style="margin-top:6px">Выберите роль</p></div>
@@ -429,7 +431,7 @@ function loginStep(role, opts) {
   if (role === 'worker') {
     const ex = (opts?.sample_workers || []).slice(0, 4);
     body = `<div class="field"><label for="tab">Табельный номер</label><input class="input lg" id="tab" inputmode="numeric" autocomplete="off" placeholder="Например, 1002" autofocus>
-      ${ex.length ? `<div class="hint">Сейчас на вахте: ${ex.map(w => `<button class="btn ghost sm" data-tab="${esc(w.tab)}" style="height:24px;padding:0 6px">№ ${esc(w.tab)}</button>`).join('')}</div>` : ''}</div>`;
+      ${ex.length ? `<div class="hint">Сейчас на вахте, нажмите чтобы подставить:</div><div class="chips">${ex.map(w => `<button type="button" class="chip" data-tab="${esc(w.tab)}"><span class="num">${esc(w.tab)}</span><span class="cnt">${esc(short(w.fio))}</span></button>`).join('')}</div>` : ''}</div>`;
   } else if (role === 'master') {
     body = `<div class="field"><label for="tab">Мастер ремонтной службы</label><select class="select input lg" id="tab">${(opts?.masters || []).map(m => `<option value="${esc(m.tab)}">${esc(m.fio)} · ${esc(m.position)} · ${esc(campShort(m.camp))}</option>`).join('')}</select></div>`;
   } else if (role === 'instructor') {
@@ -437,7 +439,7 @@ function loginStep(role, opts) {
   }
   el.innerHTML = `<form class="stack" id="lf" style="max-width:480px">${body}<div class="err" id="lerr" hidden></div>
     <button class="btn primary lg" type="submit">Войти${ic('arrow')}</button></form>`;
-  el.onclick = e => { const t = e.target.closest('[data-tab]'); if (t) { e.preventDefault(); $('#tab').value = t.dataset.tab; } };
+  el.onclick = e => { const t = e.target.closest('[data-tab]'); if (t) { e.preventDefault(); $('#tab').value = t.dataset.tab; $('#tab').removeAttribute('aria-invalid'); $('#lerr').hidden = true; $('#lf button[type=submit]').focus(); } };
   $('#lf').onsubmit = async e => {
     e.preventDefault();
     const btn = $('button[type=submit]', el); btn.classList.add('loading');
@@ -451,7 +453,7 @@ function loginStep(role, opts) {
       location.hash = '/' + NAV[role][0][0];
     } catch (err) {
       btn.classList.remove('loading');
-      const le = $('#lerr'); le.hidden = false; le.innerHTML = `${ic('alert', 'sm')}<span>${esc(err.message)}</span>`;
+      const le = $('#lerr'); le.hidden = false; le.innerHTML = `${ic('alert', 'sm')}<span>${esc(err.message)}</span>`; le.scrollIntoView({ block: 'nearest' });
       $('#tab')?.setAttribute('aria-invalid', 'true');
     }
   };
@@ -467,47 +469,45 @@ function contourSvg() {
   return `<svg class="contour" viewBox="0 0 640 440" aria-hidden="true">${paths.join('')}<g fill="#FF760D"><rect x="326" y="118" width="12" height="2"/><rect x="331" y="113" width="2" height="12"/></g></svg>`;
 }
 
-// ───────────────────────── Обзор (командный центр) ─────────────────────────
-// Минимум на экране: один лагерь в фокусе, одна цифра, одна полоса, четыре показателя и список событий.
 async function pOverview(el, q, v) {
-  el.innerHTML = `<div class="ov-hero ov-skel">${skel(28, '320px', 999)}<div style="height:48px"></div>${skel(84, '220px', 12)}<div style="height:40px"></div>${skel(8, '100%', 4)}</div>`;
+  el.innerHTML = `<div class="ovo-hero ovo-skel">${skel(28, '320px', 999)}<div style="height:48px"></div>${skel(84, '220px', 12)}<div style="height:40px"></div>${skel(8, '100%', 4)}</div>`;
   const d = await api('overview');
   if (!alive(v)) return;
   S.now = d.now;
   const st = S.cache.ov || (S.cache.ov = { camp: 0 });
-  const alerts = buildAlerts(d, S.user.role);
+  const alerts = buildAlertsO(d, S.user.role);
   const shown = alerts.filter(a => a.lvl !== 'ok');
   const f = d.guest_forecast, peak = Math.max(...f.map(x => x.men)), cap = f[0]?.p4_beds || 0;
   const upcoming = d.sport.today.filter(s => s.end > d.now.slice(11, 16));
   const sportCap = d.sport.week?.cap || 0, sportBooked = d.sport.week?.booked || 0;
 
   el.innerHTML = `
-  <section class="ov-hero" aria-label="Загрузка лагеря">
+  <section class="ovo-hero" aria-label="Загрузка лагеря">
     <svg class="topo" id="topo" aria-hidden="true"></svg>
-    <div class="ov-top">
-      <div class="ov-camps" role="tablist" aria-label="Лагерь">${d.camps.map((c, i) => `<button role="tab" data-camp="${i}" aria-selected="${st.camp === i}">${esc(campShort(c.camp))}<span>${c.altitude} м</span></button>`).join('')}</div>
+    <div class="ovo-top">
+      <div class="ovo-camps" role="tablist" aria-label="Лагерь">${d.camps.map((c, i) => `<button role="tab" data-camp="${i}" aria-selected="${st.camp === i}">${esc(campShort(c.camp))}<span>${c.altitude} м</span></button>`).join('')}</div>
       <span class="spacer"></span>
-      <span class="ov-live"><i></i>${d.now.slice(11, 16)}</span>
-      <button class="ov-btn" data-act="refresh" aria-label="Обновить">${ic('refresh', 'sm')}<span class="lbl">Обновить</span></button>
+      <span class="ovo-live"><i></i>${d.now.slice(11, 16)}</span>
+      <button class="ovo-btn" data-act="refresh" aria-label="Обновить">${ic('refresh', 'sm')}<span class="lbl">Обновить</span></button>
     </div>
-    <div class="ov-main">
-      <div class="ov-pct num"><span id="ov-pct">0</span><small>%</small></div>
-      <div class="ov-sub" id="ov-sub"></div>
+    <div class="ovo-main">
+      <div class="ovo-pct num"><span id="ovo-pct">0</span><small>%</small></div>
+      <div class="ovo-sub" id="ovo-sub"></div>
     </div>
-    <div class="ov-bar" id="ov-bar" role="img"><i class="occ"></i><i class="rep"></i></div>
-    <div class="ov-stats" id="ov-stats"></div>
+    <div class="ovo-bar" id="ovo-bar" role="img"><i class="occ"></i><i class="rep"></i></div>
+    <div class="ovo-stats" id="ovo-stats"></div>
   </section>
 
-  <section class="ov-panel">
-    <div class="ov-panel-h"><h2>Требует внимания</h2><span class="badge ${shown.some(a => a.lvl === 'danger') ? 'danger' : shown.length ? 'outline' : 'success'}">${shown.length ? plural(shown.length, ['событие', 'события', 'событий']) : 'всё в норме'}</span></div>
-    <div class="ov-alerts">${alerts.map((a, i) => `<${a.go ? `a href="${a.go}"` : 'div'} class="ov-alert ${a.lvl}" style="--i:${i}">
-      <span class="ov-ic">${ic(a.icon)}</span><span class="ov-at"><b>${a.title}</b><span>${a.short || a.text}</span></span>${a.go ? `<span class="ov-go">${a.btn || 'Открыть'}${ic('arrow', 'sm')}</span>` : ''}</${a.go ? 'a' : 'div'}>`).join('')}</div>
+  <section class="ovo-panel">
+    <div class="ovo-panel-h"><h2>Требует внимания</h2><span class="badge ${shown.some(a => a.lvl === 'danger') ? 'danger' : shown.length ? 'outline' : 'success'}">${shown.length ? plural(shown.length, ['событие', 'события', 'событий']) : 'всё в норме'}</span></div>
+    <div class="ovo-alerts">${alerts.map((a, i) => `<${a.go ? `a href="${a.go}"` : 'div'} class="ovo-alert ${a.lvl}" style="--i:${i}">
+      <span class="ovo-ic">${ic(a.icon)}</span><span class="ovo-at"><b>${a.title}</b><span>${a.short || a.text}</span></span>${a.go ? `<span class="ovo-go">${a.btn || 'Открыть'}${ic('arrow', 'sm')}</span>` : ''}</${a.go ? 'a' : 'div'}>`).join('')}</div>
   </section>
 
-  <section class="ov-strip">
-    <a class="ov-tile" href="#/requests"><span class="caps">Заявки</span><b class="num ${d.requests.critical ? 'bad' : ''}">${d.requests.open}</b><span>${d.requests.open ? `открыто · критических ${d.requests.critical} · просрочено ${d.requests.overdue}` : 'открытых заявок нет'}</span></a>
-    <a class="ov-tile" href="#/stats"><span class="caps">Спорт</span><b class="num">${pct(sportBooked, sportCap)}<small>%</small></b><span>мест занято на неделе${upcoming.length ? ` · ближайшее в ${upcoming[0].start}` : ''}</span></a>
-    <div class="ov-tile"><span class="caps">Гостевой корпус</span><b class="num ${peak >= cap ? 'warn' : ''}">${peak}<small>/ ${cap}</small></b><span>пик броней за 14 дней</span><span class="spark">${f.map(x => `<i style="height:${Math.max(2, x.men / Math.max(cap, peak) * 100)}%" class="${x.men >= cap ? 'full' : ''}"></i>`).join('')}</span></div>
+  <section class="ovo-strip">
+    <a class="ovo-tile" href="#/requests"><span class="caps">Заявки</span><b class="num ${d.requests.critical ? 'bad' : ''}">${d.requests.open}</b><span>${d.requests.open ? `открыто · критических ${d.requests.critical} · просрочено ${d.requests.overdue}` : 'открытых заявок нет'}</span></a>
+    <a class="ovo-tile" href="#/stats"><span class="caps">Спорт</span><b class="num">${pct(sportBooked, sportCap)}<small>%</small></b><span>мест занято на неделе${upcoming.length ? ` · ближайшее в ${upcoming[0].start}` : ''}</span></a>
+    <div class="ovo-tile"><span class="caps">Гостевой корпус</span><b class="num ${peak >= cap ? 'warn' : ''}">${peak}<small>/ ${cap}</small></b><span>пик броней за 14 дней</span><span class="spark">${f.map(x => `<i style="height:${Math.max(2, x.men / Math.max(cap, peak) * 100)}%" class="${x.men >= cap ? 'full' : ''}"></i>`).join('')}</span></div>
   </section>`;
 
   const camps = d.camps;
@@ -516,20 +516,20 @@ async function pOverview(el, q, v) {
     const c = camps[i];
     const p = pct(c.occupied, c.beds_work);
     const repairBeds = c.beds - c.beds_work;
-    tween($('#ov-pct'), first ? 0 : prev.pct, p, first ? 900 : 500);
-    $('#ov-sub').innerHTML = `Загрузка рабочего фонда <span class="dot">·</span> <span class="num">${c.occupied} / ${c.beds_work}</span> мест <span class="dot">·</span> ${esc(campName(c.camp))}`;
-    const bar = $('#ov-bar');
+    tween($('#ovo-pct'), first ? 0 : prev.pct, p, first ? 900 : 500);
+    $('#ovo-sub').innerHTML = `Загрузка рабочего фонда <span class="dot">·</span> <span class="num">${c.occupied} / ${c.beds_work}</span> мест <span class="dot">·</span> ${esc(campName(c.camp))}`;
+    const bar = $('#ovo-bar');
     bar.setAttribute('aria-label', `Проживают ${c.occupied}, на ремонте ${repairBeds}, свободно ${c.free} из ${c.beds}`);
     requestAnimationFrame(() => {
       $('.occ', bar).style.width = pct(c.occupied, c.beds) + '%';
       $('.rep', bar).style.width = repairBeds ? `max(6px, ${repairBeds / c.beds * 100}%)` : '0';
     });
-    $('#ov-stats').innerHTML = `
+    $('#ovo-stats').innerHTML = `
       <div><b class="num" data-to="${c.occupied}">${c.occupied}</b><span>Проживают</span><em>${c.shifts['Дневная']} день · ${c.shifts['Ночная']} ночь${c.guests ? ` · ${c.guests} гост.` : ''}</em></div>
       <div><b class="num" data-to="${c.free}">${c.free}</b><span>Свободно сегодня</span><em>в рабочих комнатах</em></div>
       <div title="Кровати без закреплённых сменщиков"><b class="num" data-to="${c.unassigned}">${c.unassigned}</b><span>Резерв</span><em>для новых сотрудников</em></div>
       <div class="${c.repair_rooms.length ? 'rep' : ''}"><b class="num">${c.repair_rooms.length}</b><span>${c.repair_rooms.length ? `<span class="pill">Ремонт: ${c.repair_rooms.map(r => esc(roomLabel(r))).join(', ')}</span>` : 'Ремонт'}</span><em>${c.repair_rooms.length ? 'исключены из расселения' : 'комнат на ремонте нет'}</em></div>`;
-    $$('#ov-stats [data-to]').forEach((b, k) => tween(b, first ? 0 : [prev.occupied, prev.free, prev.unassigned][k], +b.dataset.to, first ? 900 : 500));
+    $$('#ovo-stats [data-to]').forEach((b, k) => tween(b, first ? 0 : [prev.occupied, prev.free, prev.unassigned][k], +b.dataset.to, first ? 900 : 500));
     drawTopo($('#topo'), c.altitude === 2700 ? 14 : 10, c.altitude);
     prev = { pct: p, occupied: c.occupied, free: c.free, unassigned: c.unassigned };
   };
@@ -598,8 +598,8 @@ function drawTopo(svg, rings, seed) {
   svg.classList.remove('in'); void svg.getBoundingClientRect(); svg.classList.add('in');
 }
 
-const ALERT_SHORT = true;
-function buildAlerts(d, role) {
+
+function buildAlertsO(d, role) {
   const a = [];
   if (d.violations.length) a.push({ lvl: 'danger', icon: 'alert', title: `${plural(d.violations.length, ['человек живёт', 'человека живут', 'человек живут'])} в комнате на ремонте`, text: 'переселить: ' + d.violations.slice(0, 2).map(x => esc(x.who) + ', ' + esc(x.room)).join('; '), go: '#/rooms?filter=violation', btn: 'Переселить' });
   if (d.requests.critical) a.push({ lvl: 'danger', icon: 'wrench', title: `Критических заявок: ${d.requests.critical}`, text: 'нет воды, тепла или света, срок 4 часа', go: '#/requests?f=critical' });
@@ -619,12 +619,42 @@ function buildAlerts(d, role) {
   return a;
 }
 
+
+function tween(el, from, to, dur) {
+  if (!el) return;
+  if (reduced() || from === to) { el.textContent = to; return; }
+  const t0 = performance.now();
+  const step = t => { const k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 3); el.textContent = Math.round(from + (to - from) * e); if (k < 1) requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+}
+
+function buildAlerts(d, role) {
+  const a = [];
+  if (d.violations.length) a.push({ lvl: 'danger', icon: 'alert', title: `${plural(d.violations.length, ['человек живёт', 'человека живут', 'человек живут'])} в комнате на ремонте`, text: 'переселить: ' + d.violations.slice(0, 2).map(x => esc(x.who) + ', ' + esc(x.room)).join('; '), go: '#/rooms?filter=violation', btn: 'Переселить' });
+  if (d.requests.critical) a.push({ lvl: 'danger', icon: 'wrench', title: `Критических заявок: ${d.requests.critical}`, text: 'нет воды, тепла или света, срок 4 часа', go: '#/requests?f=critical' });
+  if (d.requests.overdue) a.push({ lvl: 'danger', icon: 'clock', title: `Просрочено заявок: ${d.requests.overdue}`, text: 'срок истёк', go: '#/requests?f=overdue' });
+  if (d.unplaced.length) a.push({ lvl: 'danger', icon: 'users', title: `Не размещены по списку: ${d.unplaced.length}`, text: d.unplaced.slice(0, 2).map(u => `№ ${esc(u.tab)}: ${esc(u.reason)}`).join('; '), go: role === 'commandant' ? '#/allocation' : null });
+  const f = d.guest_forecast, peak = Math.max(...f.map(x => x.men)), cap = f[0]?.p4_beds || 0;
+  if (peak >= cap && cap) {
+    const days = f.filter(x => x.men >= cap);
+    a.push({ lvl: peak > cap ? 'danger' : 'warning', icon: 'alert', title: peak > cap ? `Перебор броней в гостевом корпусе: ${peak} на ${cap}` : 'Гостевой корпус загружен на 100%', text: `${fmtDs(days[0].date)}–${fmtDs(days[days.length - 1].date)}: ${peak} мужчин на ${cap} кроватей` });
+  }
+  d.camps.forEach(c => c.repair_rooms.forEach(r => a.push({ lvl: 'warning', icon: 'wrench', title: `Комната ${roomNo(r)} на ремонте`, text: `${bldName(roomBld(r))} · ${campName(c.camp)}`, go: `#/rooms?q=${encodeURIComponent(r)}`, btn: 'Комната' })));
+  if (d.women_floor.unassigned <= 4) a.push({ lvl: 'warning', icon: 'bed', title: `Женский этаж: свободно ${d.women_floor.unassigned}`, text: d.women_floor.unassigned ? `для новых сотрудниц и гостий осталось ${plural(d.women_floor.unassigned, ['кровать', 'кровати', 'кроватей'])}` : 'свободных закреплений нет', go: '#/rooms?women=1' });
+  if (d.next_change && role === 'commandant') a.push({ lvl: 'info', icon: 'file', title: `Пересменка ${fmtDs(d.next_change.date)}: список не загружен`, text: 'загрузите список отдела кадров, иначе заезд не будет расселён', go: '#/allocation', btn: 'Загрузить' });
+  if (d.requests.new) a.push({ lvl: 'info', icon: 'plus', title: `Без исполнителя: ${d.requests.new}`, text: 'назначьте мастера', go: '#/requests?f=new' });
+  if (d.requests.waiting) a.push({ lvl: 'info', icon: 'check', title: `Ждут подтверждения: ${d.requests.waiting}`, text: 'мастер отметил выполнение', go: '#/requests?f=done' });
+  if (!a.length) a.push({ lvl: 'ok', icon: 'checkc', title: 'Критических событий нет', text: 'нарушений и просроченных заявок нет' });
+  return a;
+}
+
 // ───────────────────────── Комнаты ─────────────────────────
 async function pRooms(el, q, v) {
   const st = S.cache.rooms || (S.cache.rooms = { view: 'plan', camp: CAMP_P, bld: '', q: '', filter: 'all', shift: 'all', women: false, date: S.meta.today, more: false });
   if (q.filter) st.filter = q.filter;
   if (q.women) st.women = true;
   if (q.q) st.q = q.q;
+  if (q.camp && [CAMP_P, CAMP_L].includes(q.camp)) { st.camp = q.camp; st.q = ''; st.bld = q.bld || ''; }
   el.innerHTML = skelPage();
   const data = await api('rooms?date=' + st.date);
   if (!alive(v)) return;
@@ -714,15 +744,16 @@ function planView(rooms, hit) {
     const cols = Math.max(8, maxN <= 13 ? maxN : Math.ceil(maxN / Math.ceil(maxN / 13)));
     return `<section class="bld">
       <div class="bld-h"><div class="grow"><h3>${esc(bldName(b))}</h3><span class="muted small">Корпус ${b} · ${esc(campName(x.camp))} · ${plural(all.length, ['комната', 'комнаты', 'комнат'])}</span></div>
-        <span class="legend-bar"><span><i class="bed occ"></i>занята</span><span><i class="bed"></i>свободна</span><span title="Сегодня свободна, закреплена за сменщиком"><i class="bed reserved"></i>за сменщиком</span>${b === 'П4' ? '<span><i class="bed guest"></i>гость</span>' : ''}<span><i class="sw day"></i>дневная</span><span><i class="sw night"></i>ночная</span></span></div>
+        <span class="legend-bar"><span><i class="bed occ"></i>занято</span><span><i class="bed"></i>свободно</span><span title="Сегодня свободна, закреплена за сменщиком"><i class="bed reserved"></i>за сменщиком</span>${b === 'П4' ? '<span><i class="bed guest"></i>гость</span>' : ''}<span><i class="lg-sw full"></i>мест нет</span></span></div>
       ${Object.entries(x.floors).sort((a, b) => b[0] - a[0]).map(([f, rs]) => `<div class="floor"><div class="floor-l"><b>${f}</b><span>этаж</span>${rs[0].women ? '<span class="women" title="Женский этаж">Ж</span>' : ''}</div>
         <div class="tiles" style="--cols:${cols}">${rs.map(r => tile(r, hit)).join('')}</div></div>`).join('')}
     </section>`;
   }).join('')}</div>`;
 }
 function tile(r, hit) {
+  // Свободные места важнее занятых: комната без мест уходит в фон, красный только для нарушения
   const full = r.status === 'work' && r.free === 0;
-  const cls = ['tile', full ? 'full' : '', r.status === 'work' && r.shift === 'Дневная' ? 'day' : '', r.status === 'work' && r.shift === 'Ночная' ? 'night' : '', r.status === 'repair' ? 'repair' : '', r.violation ? 'violation' : '', hit && !hit.has(r.id) ? 'dim' : ''].join(' ');
+  const cls = ['tile', full ? 'full' : '', r.status === 'repair' ? 'repair' : '', r.violation ? 'violation' : '', hit && !hit.has(r.id) ? 'dim' : ''].join(' ');
   const stt = r.status === "repair" ? "на ремонте" : full ? "мест нет" : `свободно ${r.free}`;
   const tip = `Комната ${roomNo(r.id)} · ${stt}${r.shift ? ' · ' + r.shift.toLowerCase() + ' смена' : ''}`;
   return `<button class="${cls}" data-room="${r.id}" title="${esc(tip)}" aria-label="${esc(tip)}">
@@ -730,13 +761,13 @@ function tile(r, hit) {
     ${bedsHtml(r)}${r.requests.open ? `<span class="req ${r.requests.critical ? 'crit' : ''}">${r.requests.open}</span>` : ''}</button>`;
 }
 function listView(rooms) {
-  return `<div class="table-wrap"><table class="table"><thead><tr><th>Комната</th><th>Корпус</th><th>Смена</th><th>Места</th><th>Проживают</th><th>Статус</th><th class="num">Заявки</th></tr></thead><tbody>
+  return `<div class="table-wrap"><table class="table tstack"><thead><tr><th>Комната</th><th>Корпус</th><th>Смена</th><th>Места</th><th>Проживают</th><th>Статус</th><th class="num">Заявки</th></tr></thead><tbody>
     ${rooms.map(r => {
     const names = r.bed_list.filter(b => b.occupant).map(b => esc(short(b.occupant.fio)) + (b.occupant.kind === 'guest' ? ' (гость)' : ''));
-    return `<tr class="click ${r.violation ? 'row-danger' : ''}" data-room="${r.id}" tabindex="0"><td><b class="num">${roomNo(r.id)}</b> <span class="muted small">${r.floor} эт.</span>${r.women ? ' <span class="women">Ж</span>' : ''}</td><td class="small">${esc(bldShort(r.building))} <span class="muted">${r.building}</span></td>
-      <td>${r.status === 'repair' ? '' : shiftChip(r.shift)}</td><td><div class="occ-cell">${bedsHtml(r)}<span class="num small">${r.occupied}/${r.beds}</span></div></td>
-      <td class="small" style="max-width:320px">${names.join(', ')}</td><td>${r.violation ? `<span class="badge danger">${ic('alert')}Живут в ремонте</span>` : roomStatus(r)}</td>
-      <td class="num">${r.requests.open ? `<span class="badge ${r.requests.critical ? 'danger' : 'warning'}">${r.requests.open}</span>` : ''}</td></tr>`;
+    return `<tr class="click ${r.violation ? 'row-danger' : ''}" data-room="${r.id}" tabindex="0"><td class="st-main"><b class="num">${roomNo(r.id)}</b> <span class="muted small">${r.floor} эт.</span>${r.women ? ' <span class="women">Ж</span>' : ''}</td><td class="small" data-label="Корпус">${esc(bldShort(r.building))} <span class="muted">${r.building}</span></td>
+      <td data-label="Смена">${r.status === 'repair' ? '' : shiftChip(r.shift)}</td><td data-label="Места"><div class="occ-cell">${bedsHtml(r)}<span class="num small">${r.occupied}/${r.beds}</span></div></td>
+      <td class="small st-wide" style="max-width:320px">${names.join(', ')}</td><td data-label="Статус">${r.violation ? `<span class="badge danger">${ic('alert')}Живут в ремонте</span>` : roomStatus(r)}</td>
+      <td class="num" data-label="Заявки">${r.requests.open ? `<span class="badge ${r.requests.critical ? 'danger' : 'warning'}">${r.requests.open}</span>` : '<span class="muted">0</span>'}</td></tr>`;
   }).join('')}</tbody></table></div>`;
 }
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('tr[tabindex]')) e.target.click(); });
@@ -864,10 +895,9 @@ async function pAllocation(el, q, v) {
       <span class="muted small">Перетащите Excel с листами «Заезд» и «Выезд» или выберите файл</span>
       <span class="btn dark">Выбрать файл</span></label>
     <div id="up-err" style="margin-top:12px"></div>
+    ${policyBox('pol', st.policy)}
     <div class="row wrap" style="margin:28px 0 12px"><span class="caps muted">Списки отдела кадров</span><span class="spacer"></span>
-      <button class="btn ghost sm" data-sandbox>${ic('layers', 'sm')}Вводная</button>
-      <span class="small muted">Корпус службы</span>
-      <div class="seg" role="group" aria-label="Корпус службы"><button data-pol="soft" aria-pressed="${st.policy === 'soft'}" title="Свой корпус, при нехватке другой рабочий корпус лагеря">Предпочтительно</button><button data-pol="strict" aria-pressed="${st.policy === 'strict'}" title="Только корпус своей службы">Строго</button></div></div>
+      <button class="btn ghost sm" data-sandbox title="Пробный расчёт без записи в базу">${ic('layers', 'sm')}Вводная: проверить ситуацию</button></div>
     <div class="files">${samples.map(s => `<button class="file ${s.committed ? 'done' : ''}" data-sample="${esc(s.name)}">${s.committed ? ic('checkc') : ic('file')}<span class="grow num">${fmtD(s.name.replace('Вахта_', '').replace('.xlsx', ''))}</span>${s.committed ? '<span class="tiny muted">применён</span>' : ''}</button>`).join('')}</div>
     ${done.length ? `<details class="hist"><summary class="small muted">История: ${plural(done.length, ['загрузка', 'загрузки', 'загрузок'])}</summary><div class="list">${done.slice(0, 10).map(h => { const s = JSON.parse(h.summary || '{}'); return `<div class="li small"><span class="grow">${esc(h.filename)}</span><span class="muted">${fmtDT(h.committed)}</span><span class="muted">не размещено ${s.unplaced ?? 0}</span></div>`; }).join('')}</div></details>` : ''}
   </div>`;
@@ -889,7 +919,7 @@ async function pAllocation(el, q, v) {
   drop.addEventListener('drop', e => upload(e.dataTransfer.files[0]));
   el.onclick = async e => {
     const pol = e.target.closest('[data-pol]');
-    if (pol) { st.policy = pol.dataset.pol; $$('[data-pol]', el).forEach(b => b.setAttribute('aria-pressed', String(b === pol))); return; }
+    if (pol) { st.policy = pol.dataset.pol; pol.closest('.policy').outerHTML = policyBox('pol', st.policy); return; }
     const s = e.target.closest('[data-sample]');
     if (s) {
       s.classList.add('loading');
@@ -901,6 +931,9 @@ async function pAllocation(el, q, v) {
     if (e.target.closest('[data-sandbox]')) sandboxDrawer(st);
   };
 }
+// Правило подбора корпуса: понятная формулировка вместо «Предпочтительно / Строго»
+const policyBox = (attr, cur) => `<div class="policy"><div class="grow"><b>Если в корпусе своей службы нет мест</b><span>${cur === 'strict' ? 'Сотрудник останется без места, решение за комендантом' : 'Система подберёт другой рабочий корпус этого лагеря'}</span></div>
+  <div class="seg" role="group" aria-label="Корпус службы"><button data-${attr}="soft" aria-pressed="${cur === 'soft'}">Другой корпус</button><button data-${attr}="strict" aria-pressed="${cur === 'strict'}">Только свой</button></div></div>`;
 const uploadError = e => `<div class="banner danger">${ic('alert')}<div><b>Файл не принят.</b> ${esc(e.message)}${e.code === 'XLS_OLD' ? '<br>В Excel: «Сохранить как», формат «Книга Excel (.xlsx)».' : ''}</div></div>`;
 function stepper(n, bad) {
   return `<div class="stepper">${['Файл', 'Шлюз', 'План расселения', 'Применено'].map((l, i) => `<div class="step ${i + 1 === n ? 'on' : ''} ${i + 1 < n ? 'done' : ''} ${bad && i + 1 === n ? 'bad' : ''}"><i>${i + 1 < n ? '✓' : i + 1}</i><span>${l}</span></div>`).join('')}</div>`;
@@ -910,7 +943,8 @@ const PSTAT = {
   unplaced: ['danger', 'xc', 'Не размещён'], error: ['danger', 'alert', 'Ошибка в строке'], skip: ['muted', 'ban', 'Пропущен'],
   departure: ['dark', 'logout', 'Выезд'], warning: ['warning', 'alert', 'Проверить'],
 };
-const pBadge = x => { const k = x.status === 'placed' ? x.kind : x.status; const [c, i, l] = PSTAT[k] || ['', 'info', k]; return `<span class="badge ${c}">${ic(i)}${l}</span>`; };
+// quiet: штатные решения спокойным текстом, громко только исключения
+const pBadge = (x, quiet) => { const k = x.status === 'placed' ? x.kind : x.status; const [c, i, l] = PSTAT[k] || ['', 'info', k]; return quiet && c === 'success' ? `<span class="okline">${l}</span>` : `<span class="badge ${c}">${ic(i)}${l}</span>`; };
 
 function allocPlan(el, st, v) {
   const imp = st.imp, plan = imp.plan, s = plan.summary, parse = imp.parse || {};
@@ -928,7 +962,8 @@ function allocPlan(el, st, v) {
     list = list.filter(x => (!st.camp || x.camp === st.camp) && (!ql || String(x.tab).includes(ql) || (x.fio || '').toLowerCase().includes(ql) || (x.bed || '').toLowerCase().includes(ql)));
     el.innerHTML = `${stepper(structBad ? 2 : 3, structBad || s.unplaced > 0)}
       <div class="page-head"><div class="grow"><div class="caps muted">${esc(imp.filename)} · черновик</div><h1 style="margin-top:4px">Заезд ${fmtD(s.arrival_date)}</h1></div>
-        <div class="row wrap"><button class="btn ghost" data-sandbox>${ic('layers', 'sm')}Вводная</button><span class="small muted">Корпус службы</span><div class="seg" role="group" aria-label="Корпус службы"><button data-policy="soft" aria-pressed="${plan.policy === 'soft'}">Предпочтительно</button><button data-policy="strict" aria-pressed="${plan.policy === 'strict'}">Строго</button></div></div></div>
+        <button class="btn ghost" data-sandbox title="Пробный расчёт без записи в базу">${ic('layers', 'sm')}Вводная</button></div>
+      ${policyBox('policy', plan.policy)}
       ${imp.duplicate_of ? `<div class="banner danger" style="margin-bottom:16px">${ic('alert')}<div><b>Этот файл уже применён ${fmtDT(imp.duplicate_of.committed)}.</b> Повторно применить его нельзя.</div></div>` : ''}
       ${(parse.warnings || []).map(w => `<div class="banner warning" style="margin-bottom:12px">${ic('info')}<div>${esc(w)}</div></div>`).join('')}
       ${plan.gate ? (() => { const g = plan.gate, okN = g.posts.filter(p => p.status === 'ok').length, bad = g.posts.some(p => p.status === 'error'); return `<button class="gate-line ${bad ? 'bad' : okN < g.posts.length ? 'warn' : ''}" data-gate>
@@ -942,16 +977,16 @@ function allocPlan(el, st, v) {
       <div class="card tight">
         <div style="padding:8px 16px 0"><div class="tabs" role="tablist">${[['all', 'Заезд', arr.length], ['placed', 'Размещены', groups.placed.length], ['unplaced', 'Не размещены', groups.unplaced.length, 'danger'], ['errors', 'Ошибки', groups.errors.length, 'danger'], ['warn', 'Предупреждения', groups.warn.length], ['dep', 'Выезд', dep.length]].map(([k, l, n, c]) => `<button role="tab" data-tab="${k}" aria-selected="${st.tab === k}">${l}<span class="cnt ${c && n ? c : ''}">${n}</span></button>`).join('')}</div></div>
         <div class="toolbar" style="padding:12px 16px;margin:0"><div class="search" style="flex:1;max-width:360px">${ic('search')}<input class="input" data-search placeholder="ФИО, таб. № или кровать" value="${esc(st.q)}"></div>
-          <div class="seg">${[['', 'Оба'], [CAMP_P, 'Пионерский'], [CAMP_L, 'Лагерь 2700']].map(([c, l]) => `<button data-camp="${c}" aria-pressed="${st.camp === c}">${l}</button>`).join('')}</div><span class="spacer"></span><span class="muted small">${list.length} строк</span></div>
-        ${list.length ? `<div class="table-wrap" style="border:0;border-radius:0;border-top:1px solid var(--border)"><table class="table"><thead><tr><th>Решение</th><th>Сотрудник</th><th>Смена</th><th>Лагерь</th><th>Даты</th><th>Кровать</th><th>Почему</th></tr></thead><tbody>
+          <div class="seg">${[['', 'Оба'], [CAMP_P, 'Пионерский'], [CAMP_L, 'Рудничный']].map(([c, l]) => `<button data-camp="${c}" aria-pressed="${st.camp === c}">${l}</button>`).join('')}</div><span class="spacer"></span><span class="muted small">${list.length} строк</span></div>
+        ${list.length ? `<div class="table-wrap" style="border:0;border-radius:0;border-top:1px solid var(--border)"><table class="table tstack"><thead><tr><th>Решение</th><th>Сотрудник</th><th>Смена</th><th>Лагерь</th><th>Даты</th><th>Кровать</th><th>Почему</th></tr></thead><tbody>
           ${list.slice(0, 400).map((x, i) => `<tr class="click ${x.status === 'unplaced' || x.status === 'error' ? 'row-danger' : (x.warnings || []).length ? 'row-warn' : ''}" data-row="${rowsAll.indexOf(x)}" tabindex="0">
-            <td>${pBadge(x)}</td><td class="who"><b>${esc(x.fio || 'Без ФИО')}</b><span>№ ${esc(x.tab || '')} · стр. ${x.row}${x.is_new ? ' · <span style="color:#B34E00">новый</span>' : ''}</span></td>
-            <td>${x.shift ? shiftChip(x.shift) : ''}</td><td class="small">${esc(campShort(x.camp || ''))}</td><td class="num small nowrap">${fmtDs(x.start)}–${fmtDs(x.end)}</td>
-            <td class="num nowrap">${x.bed ? `<b style="font-weight:500">${x.bed}</b>` : ''}</td>
-            <td><div class="expl">${esc(x.status === 'placed' ? (x.explain || '').split('. Проверено')[0] : x.reason || x.explain || '')}${(x.warnings || []).length ? `<div style="color:#B34E00">${ic('info', 'sm')} ${esc(x.warnings[0])}</div>` : ''}</div></td></tr>`).join('')}
+            <td data-label="Решение">${pBadge(x, true)}</td><td class="who st-main"><b>${esc(x.fio || 'Без ФИО')}</b><span>№ ${esc(x.tab || '')} · стр. ${x.row}${x.is_new ? ' · <span class="t-warn">новый</span>' : ''}</span></td>
+            <td data-label="Смена">${x.shift ? shiftChip(x.shift) : ''}</td><td class="small" data-label="Лагерь">${esc(campShort(x.camp || ''))}</td><td class="num small nowrap" data-label="Даты">${fmtDs(x.start)}–${fmtDs(x.end)}</td>
+            <td class="num nowrap" data-label="Кровать">${x.bed ? `<b style="font-weight:500">${x.bed}</b>` : '<span class="muted">нет</span>'}</td>
+            <td class="st-wide"><div class="expl">${esc(x.status === 'placed' ? (x.explain || '').split('. Проверено')[0] : x.reason || x.explain || '')}${(x.warnings || []).length ? `<div style="color:#B34E00">${ic('info', 'sm')} ${esc(x.warnings[0])}</div>` : ''}</div></td></tr>`).join('')}
           </tbody></table></div>${list.length > 400 ? `<div class="pager">Показаны первые 400 из ${list.length}. Уточните поиск.</div>` : ''}` : `<div style="border-top:1px solid var(--border)">${st.tab === 'unplaced' ? state('success', 'Все размещены') : st.tab === 'errors' ? state('success', 'Ошибок нет') : state('search', 'Нет строк')}</div>`}
       </div>
-      <div class="card" style="position:sticky;bottom:12px;margin-top:16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap;box-shadow:var(--shadow-md)">
+      <div class="actionbar">
         <div class="grow small">Заселить ${s.placed_assigned + s.placed_auto}, выезд ${s.departures}${s.unplaced ? ` · <span style="color:var(--danger)">без места ${s.unplaced}</span>` : ''}</div>
         <button class="btn ghost" data-cancel>Отменить</button>
         <button class="btn primary lg" data-commit ${structBad || imp.duplicate_of || (s.placed_assigned + s.placed_auto + s.departures === 0) ? 'disabled' : ''}>${ic('check')}Применить план</button>
@@ -1062,6 +1097,7 @@ const STRIP = {
   dup: ['Повтор строки', 's-skip'], departure: ['Выезд', 's-out'], warning: ['Выезд: проверить', 's-warn'],
 };
 function allocGate(el, st, v) {
+  window.scrollTo(0, 0);
   const imp = st.imp, g = imp.plan.gate, parse = imp.parse || {};
   if (!g) { st.gate = false; return allocPlan(el, st, v); }
   const structBad = ['arrivals', 'departures'].some(k => parse[k] && (parse[k].missing?.length || parse[k].header_row == null));
@@ -1069,8 +1105,8 @@ function allocGate(el, st, v) {
   const legend = ['assigned', 'auto', 'reassigned', 'unplaced', 'error', 'skip', 'departure'].filter(k => g.strip.some(r => r.st === k || (k === 'skip' && r.st === 'dup')));
   el.innerHTML = `${stepper(2, bad)}
     <div class="gate">
-      <div class="gate-h"><div class="grow"><div class="caps muted">${esc(imp.filename)}</div><h1>Шлюз</h1><p class="muted small">Файл проходит девять проверок. В базу пока ничего не записано.</p></div>
-        <div class="gate-ms"><b class="num">${String(g.ms).replace('.', ',')}</b><span>мс на весь расчёт</span><button class="btn ghost sm" data-fast>Без замедления</button></div></div>
+      <div class="gate-h"><div class="grow"><div class="caps muted">${esc(imp.filename)}</div><h1>Шлюз</h1><p class="muted small">Девять проверок файла до записи в базу</p></div>
+        <div class="gate-ms"><span class="muted small num">Расчёт ${String(g.ms).replace('.', ',')} мс</span><button class="btn ghost sm" data-fast>Показать сразу</button></div></div>
       <ol class="posts">${g.posts.map((p, i) => `<li class="post ${p.status}" data-post="${i}" tabindex="0">
         <span class="pi num">${i + 1}</span><div class="pb"><b>${esc(p.title)}</b><span>${esc(p.value)}</span></div>
         <span class="ps">${p.status === 'ok' ? ic('check', 'sm') : p.status === 'warn' ? ic('info', 'sm') : ic('x', 'sm')}</span>
@@ -1083,7 +1119,7 @@ function allocGate(el, st, v) {
         <p class="muted tiny" style="margin-top:10px">Нажмите на строку, чтобы увидеть решение и его трассу.</p>
       </section>
       ${parse.arrivals || parse.departures ? structureCard(parse, structBad) : ''}
-      <div class="gate-f"><button class="btn ghost" data-cancel>Отменить загрузку</button><span class="spacer"></span>
+      <div class="actionbar"><span class="grow small">${bad ? '<span class="t-danger">Есть ошибки: проверьте посты с крестиком</span>' : 'Проверки пройдены. В базу пока ничего не записано'}</span><button class="btn ghost" data-cancel>Отменить</button>
         <button class="btn primary lg" data-toplan ${structBad ? 'disabled' : ''}>К плану расселения${ic('arrow')}</button></div>
     </div>`;
   // посты загораются по очереди: показ замедлен, сам расчёт уже выполнен
@@ -1153,7 +1189,7 @@ async function sandboxDrawer(st) {
       <div class="vcard"><div class="vh"><b>Закрыть комнату на ремонт</b><span class="muted small">Кого придётся переселить и как изменится план</span></div>
         <div class="row"><select class="select" id="v-room" aria-label="Комната">${occupied.map(r => `<option value="${r.id}">${esc(roomNo(r.id))} · ${esc(bldShort(r.building))} · живут ${r.occupied}</option>`).join('')}</select>
         <button class="btn dark" data-v="repair">Проверить</button></div></div>
-      <div class="vcard"><div class="vh"><b>Сотрудница в «Лагерь 2700»</b><span class="muted small">Женского этажа там нет: правила 1 и 4 расходятся</span></div>
+      <div class="vcard"><div class="vh"><b>Сотрудница в Рудничном лагере</b><span class="muted small">Женского этажа там нет: правила 1 и 4 расходятся</span></div>
         <div class="row"><button class="btn dark" data-v="woman">Проверить</button></div></div>
       <div class="vcard"><div class="vh"><b>Ещё один гость в гостевой корпус</b><span class="muted small">Поместится ли дополнительная бронь на дату</span></div>
         <div class="row"><input type="date" class="input" id="v-date" value="${def}" min="${S.meta.today}" max="${addDays(S.meta.today, 30)}" aria-label="Дата"><button class="btn dark" data-v="guest">Проверить</button></div></div>
@@ -1211,11 +1247,11 @@ async function pRequests(el, q, v) {
     el.innerHTML = `<div class="toolbar"><div class="chips">${Object.entries(F).map(([k, [l, fn]]) => { const n = base.filter(fn).length; if (!n && !['open', st.f].includes(k)) return ''; return `<button class="chip" data-f="${k}" aria-pressed="${st.f === k}">${l}<span class="cnt">${n}</span></button>`; }).join('')}</div>
         <span class="spacer"></span>${role === 'commandant' && all.length ? `<button class="btn primary" data-new>${ic('plus')}Новая заявка</button>` : ''}</div>
       <div class="toolbar"><div class="search grow" style="max-width:340px">${ic('search')}<input class="input" data-search placeholder="Поиск" value="${esc(st.q)}"><kbd>/</kbd></div>
-        <div class="seg">${[['', 'Все'], [CAMP_P, 'Пионерский'], [CAMP_L, 'Лагерь 2700']].map(([c, l]) => `<button data-camp="${c}" aria-pressed="${st.camp === c}">${l}</button>`).join('')}</div></div>
-      ${list.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>№</th><th>Приоритет</th><th>Заявка</th><th>Комната</th><th>Статус</th><th>Исполнитель</th><th>Срок</th></tr></thead><tbody>
-        ${list.map(r => `<tr class="click ${r.overdue ? 'row-danger' : ''}" data-id="${r.id}" tabindex="0"><td class="num muted">#${r.id}</td><td>${prioChip(r.priority)}</td>
-          <td class="who"><b>${esc(r.title)}</b><span>${esc(r.category)} · ${esc(r.author_name)} · ${fmtDT(r.created)}</span></td><td class="num">${esc(r.room)}</td><td>${reqBadge(r.status)}</td>
-          <td class="small">${r.assignee_name ? esc(short(r.assignee_name)) : '<span style="color:#B34E00">Не назначен</span>'}</td><td class="small nowrap">${dueText(r)}</td></tr>`).join('')}
+        <div class="seg">${[['', 'Все'], [CAMP_P, 'Пионерский'], [CAMP_L, 'Рудничный']].map(([c, l]) => `<button data-camp="${c}" aria-pressed="${st.camp === c}">${l}</button>`).join('')}</div></div>
+      ${list.length ? `<div class="table-wrap"><table class="table tstack"><thead><tr><th>№</th><th>Приоритет</th><th>Заявка</th><th>Комната</th><th>Статус</th><th>Исполнитель</th><th>Срок</th></tr></thead><tbody>
+        ${list.map(r => `<tr class="click ${r.overdue ? 'row-danger' : ''}" data-id="${r.id}" tabindex="0"><td class="num muted st-hide">#${r.id}</td><td data-label="Приоритет">${prioChip(r.priority)}</td>
+          <td class="who st-main"><b>${esc(r.title)}</b><span><span class="st-only">#${r.id} · </span>${esc(r.category)} · ${esc(r.author_name)} · ${fmtDT(r.created)}</span></td><td class="num" data-label="Комната">${esc(r.room)}</td><td data-label="Статус">${reqBadge(r.status)}</td>
+          <td class="small" data-label="Исполнитель">${r.assignee_name ? esc(short(r.assignee_name)) : '<span class="t-warn">Не назначен</span>'}</td><td class="small nowrap">${dueText(r)}</td></tr>`).join('')}
       </tbody></table></div>` : `<div class="card">${all.length ? state('search', 'Нет заявок по фильтру') : state('empty', 'Заявок нет', 'Новые заявки появятся здесь.', role === 'commandant' ? `<button class="btn primary" data-new>${ic('plus')}Создать первую заявку</button>` : '')}</div>`}`;
   };
   draw();
@@ -1325,7 +1361,7 @@ async function openRequest(id, reload) {
       ${r.overdue ? `<div class="banner danger">${ic('clock')}<div><b>Срок истёк ${fmtDT(r.due)}.</b> Ответственный: ${r.assignee_name ? esc(r.assignee_name) : 'не назначен'}.</div></div>` : ''}
       <dl class="dl"><dt>Приоритет</dt><dd>${prioChip(r.priority)}</dd><dt>Срок</dt><dd class="num">${fmtDT(r.due)}</dd><dt>Автор</dt><dd>${esc(r.author_name)} <span class="muted small">(${esc(S.meta.roles[r.author_role] || r.author_role)})</span></dd>
         <dt>Исполнитель</dt><dd>${r.assignee_name ? esc(r.assignee_name) + ` <span class="muted small">№ ${esc(r.assignee_tab)}</span>` : '<span style="color:#B34E00">Не назначен</span>'}</dd>${r.descr ? `<dt>Описание</dt><dd>${esc(r.descr)}</dd>` : ''}</dl>
-      ${acts.includes('assign') ? `<div class="field"><label for="as">${r.assignee_name ? 'Переназначить мастера' : 'Назначить мастера'}</label><div class="row"><select class="select" id="as">${roomMasters.map(m => `<option value="${esc(m.tab)}" ${m.tab === r.assignee_tab ? 'selected' : ''}>${esc(m.fio)} · ${esc(m.position)} · ${m.shift === 'Дневная' ? 'день' : 'ночь'}</option>`).join('')}</select><button class="btn dark" data-a="assign">Назначить</button></div></div>` : ''}
+      ${acts.includes('assign') ? `<div class="field assign"><label for="as">${r.assignee_name ? 'Переназначить мастера' : 'Назначить мастера'}</label><div class="row"><select class="select" id="as">${roomMasters.map(m => `<option value="${esc(m.tab)}" ${m.tab === r.assignee_tab ? 'selected' : ''}>${esc(m.fio)} · ${esc(m.position)} · ${m.shift === 'Дневная' ? 'день' : 'ночь'}</option>`).join('')}</select><button class="btn dark" data-a="assign">Назначить</button></div></div>` : ''}
       <section><div class="caps muted" style="margin-bottom:12px">История</div><div class="timeline">${r.events.map(e => `<div class="tl ${e.kind}"><div>${esc(e.text)}</div><div class="m">${fmtDT(e.ts)} · ${esc(e.actor)}</div></div>`).join('')}</div></section>
       <div class="field"><label for="cm">Комментарий</label><textarea class="textarea" id="cm" rows="2"></textarea><div><button class="btn sm outline" data-a="comment">Отправить</button></div></div>
     </div>
@@ -1439,7 +1475,7 @@ async function pSport(el, q, v) {
     const mine = data.filter(s => s.mine);
     el.innerHTML = `<p class="muted small" style="margin:-4px 0 16px">${esc(campName(camp))}, ${esc(campSub(camp))}</p>
       ${!me.stay ? `<div class="banner warning" style="margin-bottom:16px">${ic('cal')}<div>Запись доступна в дни вахты.</div></div>` : ''}
-      ${mine.length ? `<div class="card pad-sm" style="margin-bottom:16px"><div class="row wrap" style="gap:12px"><span class="caps muted">Ваши записи</span>${mine.map(s => `<span class="badge dark lg">${ic('check')}${wd(s.date)} ${fmtDs(s.date)} · ${s.start} · ${esc(s.facility)}</span>`).join('')}</div></div>` : ''}
+      ${mine.length ? `<div class="mybk"><span class="caps muted">Ваши записи</span>${mine.map(s => `<button class="mybk-i" data-day="${s.date}" title="Показать день">${ic('check', 'sm')}<span class="num">${wd(s.date)} ${fmtDs(s.date)}, ${s.start}</span><span class="muted">${esc(s.facility)}</span></button>`).join('')}</div>` : ''}
       <div class="days" role="group" aria-label="День">${days.map(d => { const n = data.filter(s => s.date === d && !s.past && s.free > 0 && s.on_site).length; return `<button class="daybtn ${n ? '' : 'off'}" data-day="${d}" aria-pressed="${st.day === d}"><small>${d === S.meta.today ? 'сегодня' : wd(d)}</small><b>${pd(d).getUTCDate()}</b></button>`; }).join('')}</div>
       <div class="slots" style="margin-top:16px">${list.length ? list.map(s => slot(s, e, flash.has(s.id))).join('') : `<div class="card">${state('empty', 'В этот день занятий нет')}</div>`}</div>`;
   };
@@ -1487,17 +1523,17 @@ async function pSport(el, q, v) {
 function slot(s, e, flash) {
   const low = s.free > 0 && s.free <= 3;
   let btn;
-  if (s.mine) btn = s.past ? `<span class="badge dark lg">${ic('check')}Были записаны</span>` : `<button class="btn outline" data-cancel="${s.id}">Отменить запись</button>`;
+  if (s.mine) btn = s.past ? `<span class="badge success lg">${ic('check')}Были записаны</span>` : `<button class="btn ghost" data-cancel="${s.id}">Отменить</button>`;
   else if (s.past) btn = '<button class="btn" disabled>Прошло</button>';
-  else if (s.free <= 0) btn = `<button class="btn" disabled aria-label="Мест нет">${ic('ban', 'sm')}Мест нет</button>`;
+  else if (s.free <= 0) btn = '<button class="btn" disabled>Мест нет</button>';
   else if (!s.on_site) btn = '<button class="btn" disabled title="В эту дату вы не на вахте">Не на вахте</button>';
-  else btn = `<button class="btn primary" data-book="${s.id}">Записаться</button>`;
+  else btn = `<button class="btn outline" data-book="${s.id}" aria-label="Записаться: ${esc(s.facility)}, ${s.start}">Записаться</button>`;
   return `<div class="slot ${s.mine ? 'mine' : ''} ${s.free <= 0 && !s.mine ? 'full' : ''} ${s.past ? 'past' : ''} ${flash ? 'just' : ''}" data-sid="${s.id}">
-    <div class="time">${s.start}<small>до ${s.end}</small></div>
-    <div class="what"><b>${esc(s.facility)}</b><span class="muted small">${esc(s.type)} · ${esc(short(s.instructor))}</span>
-      <div class="cap"><div class="meter"><i class="${s.free <= 0 ? 'd' : low ? 'y' : 'n'}" style="width:${pct(s.booked, s.capacity)}%"></i></div>
-        <span class="num">${s.free <= 0 ? '<b style="color:var(--danger);font-weight:500">Мест нет</b>' : low ? `<b style="color:#B34E00;font-weight:500">Осталось ${s.free}</b>` : `Свободно ${s.free}`} из ${s.capacity}</span></div>
-      ${s.shift_conflict && !s.past ? `<div class="warn">${ic('info', 'sm')}Во время смены</div>` : ''}</div>
+    <div class="time num">${s.start}<small>до ${s.end}</small></div>
+    <div class="what"><b>${esc(s.facility)}${s.mine ? `<span class="badge success">${ic('check')}Вы записаны</span>` : ''}</b><span class="muted small">${esc(s.type)} · ${esc(short(s.instructor))}</span>
+      ${s.shift_conflict && !s.past ? `<span class="warn">${ic('info', 'sm')}Во время вашей смены</span>` : ''}</div>
+    <div class="cap"><div class="meter"><i class="${s.free <= 0 ? 'g' : low ? 'o2' : 'n'}" style="width:${pct(s.booked, s.capacity)}%"></i></div>
+      <span class="num">${s.free <= 0 ? '<b>Мест нет</b>' : low ? `<b class="t-warn">Осталось ${s.free}</b>` : `Свободно ${s.free}`} из ${s.capacity}</span></div>
     ${btn}</div>`;
 }
 
@@ -1548,7 +1584,7 @@ async function pInstructor(el, q, v) {
   loadRoster();
   el.onclick = async ev => {
     const d = ev.target.closest('[data-day]'); if (d) { st.day = d.dataset.day; st.sid = null; return pInstructor(el, q, v); }
-    const s = ev.target.closest('[data-sid]'); if (s) { st.sid = +s.dataset.sid; $$('[data-sid]').forEach(x => x.classList.toggle('mine', x === s)); return loadRoster(); }
+    const s = ev.target.closest('[data-sid]'); if (s) { st.sid = +s.dataset.sid; $$('[data-sid]').forEach(x => x.classList.toggle('mine', x === s)); if (window.innerWidth < 1000) $('#roster')?.scrollIntoView({ behavior: reduced() ? 'auto' : 'smooth', block: 'start' }); return loadRoster(); }
     const a = ev.target.closest('[data-att]');
     if (a) {
       const val = a.getAttribute('aria-pressed') === 'true' ? null : +a.dataset.att;
@@ -1570,15 +1606,72 @@ async function pStats(el, q, v) {
     <div class="kpi-row" style="margin-bottom:16px">${kpiBox(pct(booked, cap) + '%', 'загрузка')}${kpiBox(booked, `записей из ${cap}`)}${kpiBox(marked ? pct(came, marked) + '%' : '0', 'явка')}</div>
     <div class="grid g2">
       <section class="card"><div class="card-h"><h2>По залам</h2></div>
-        <div class="table-wrap" style="border:0"><table class="table"><thead><tr><th>Объект</th><th>Занятий</th><th>Загрузка</th><th class="num">Явка</th></tr></thead><tbody>
-        ${d.facilities.map(f => `<tr><td class="who"><b>${esc(f.name)}</b><span>${esc(campShort(f.camp))} · ${esc(short(f.instructor))} · ${f.capacity} мест</span></td><td class="num">${f.sessions}</td>
-          <td style="min-width:180px"><div class="row"><div class="meter grow"><i class="n" style="width:${pct(f.booked, f.cap)}%"></i></div><span class="num small">${pct(f.booked, f.cap)}%</span></div><div class="tiny muted">${f.booked} из ${f.cap}</div></td>
-          <td class="num small">${f.marked ? `${f.came} из ${f.marked}` : '<span class="muted">0</span>'}</td></tr>`).join('')}</tbody></table></div></section>
+        <div class="table-wrap" style="border:0"><table class="table tstack"><thead><tr><th>Объект</th><th>Занятий</th><th>Загрузка</th><th class="num">Явка</th></tr></thead><tbody>
+        ${d.facilities.map(f => `<tr><td class="who st-main"><b>${esc(f.name)}</b><span>${esc(campShort(f.camp))} · ${esc(short(f.instructor))} · ${f.capacity} мест</span></td><td class="num" data-label="Занятий">${f.sessions}</td>
+          <td style="min-width:180px" data-label="Загрузка"><div class="row"><div class="meter grow"><i class="n" style="width:${pct(f.booked, f.cap)}%"></i></div><span class="num small">${pct(f.booked, f.cap)}%</span></div><div class="tiny muted">${f.booked} из ${f.cap}</div></td>
+          <td class="num small nowrap" data-label="Явка">${f.marked ? `${f.came} из ${f.marked}` : '<span class="muted">0</span>'}</td></tr>`).join('')}</tbody></table></div></section>
       <section class="card"><div class="card-h"><h2>По дням</h2><span class="spacer"></span><span class="legend-bar"><span><i style="width:10px;height:10px;background:var(--corp-norma);border-radius:3px;display:inline-block"></i>записано</span><span><i style="width:10px;height:10px;background:var(--corp-gray-200);border-radius:3px;display:inline-block"></i>вместимость</span></span></div>
         <div class="cols" style="height:180px">${d.by_day.map(x => `<div class="c" title="${fmtD(x.date)}: ${x.booked} из ${x.cap}"><i style="height:${(x.cap - x.booked) / maxDay * 100}%;background:var(--corp-gray-200);border-radius:3px 3px 0 0"></i><i style="height:${x.booked / maxDay * 100}%;background:var(--corp-norma);border-radius:0"></i></div>`).join('')}</div>
         <div class="cols-x">${d.by_day.map(x => `<span>${wd(x.date)} ${fmtDs(x.date).slice(0, 2)}</span>`).join('')}</div>
       </section>
     </div>`;
+}
+
+// ───────────────────────── Журнал ─────────────────────────
+// Главное: список событий. Целостность и резервные копии одной строкой сверху.
+// Технические подробности в формате JSON показываем как «ключ: значение»
+const jdetails = d => { if (!/^\s*\{/.test(d || '')) return d || ''; try { return Object.entries(JSON.parse(d)).map(([k, x]) => `${k}: ${typeof x === 'object' ? JSON.stringify(x) : x}`).join(', '); } catch { return d; } };
+async function pJournal(el, q, v) {
+  el.innerHTML = `<div class="stack" style="gap:16px">${skel(72, '100%', 24)}${skel(44, '100%', 12)}${skel(420, '100%', 24)}</div>`;
+  const load = () => Promise.all([api('journal?limit=200'), api('backups'), api('journal/verify')]);
+  let [rows, bks, chk] = await load();
+  if (!alive(v)) return;
+  const st = S.cache.journal || (S.cache.journal = { q: '', act: '' });
+  const when = ts => `${fmtDs(ts.slice(0, 10))} ${ts.slice(11, 16)}`;
+  const bkTime = b => { const m = /(\d{8})-(\d{2})(\d{2})/.exec(b?.name || ''); return m ? `${m[1].slice(6, 8)}.${m[1].slice(4, 6)} ${m[2]}:${m[3]}` : ''; };
+  const drawStatus = () => {
+    $('#j-status', el).innerHTML = `
+      <div class="jstat ${chk.ok ? 'ok' : 'bad'}"><span class="jstat-ic">${ic(chk.ok ? 'shield' : 'alert')}</span>
+        <div class="grow"><b>${chk.ok ? 'Журнал не изменялся' : 'Целостность журнала нарушена'}</b>
+          <span>${chk.ok ? `Цепочка хэшей проверена: ${plural(chk.checked, ['запись', 'записи', 'записей'])}` : esc(chk.message)}</span></div>
+        <button class="btn outline sm" data-verify>${ic('refresh', 'sm')}Проверить</button></div>
+      <div class="jstat"><span class="jstat-ic">${ic('box')}</span>
+        <div class="grow"><b>${bks.length ? `Резервных копий: ${bks.length}` : 'Резервных копий нет'}</b>
+          <span>${bks.length ? `Последняя ${bkTime(bks[0])} · ` : ''}создаются сами при старте и каждые 10 минут</span></div>
+        <button class="btn outline sm" data-backup>${ic('plus', 'sm')}Создать копию</button></div>`;
+  };
+  const drawList = () => {
+    const ql = st.q.trim().toLowerCase();
+    const list = rows.filter(r => (!st.act || r.action === st.act) && (!ql || `${r.actor} ${r.action} ${r.details}`.toLowerCase().includes(ql)));
+    $('#j-list', el).innerHTML = list.length ? `<div class="table-wrap"><table class="table tstack jtable"><thead><tr><th>Время</th><th>Кто</th><th>Действие</th><th>Подробности</th><th class="st-hide">Хэш</th></tr></thead><tbody>
+      ${list.map(r => `<tr class="${r.action === 'Отказ в доступе' ? 'row-danger' : ''}"><td class="num small nowrap muted" data-label="Время">${when(r.ts)}</td>
+        <td class="st-main"><b class="jactor">${esc(r.actor)}</b></td>
+        <td data-label="Действие">${r.action === 'Отказ в доступе' ? `<span class="badge danger">${esc(r.action)}</span>` : `<span class="jact">${esc(r.action)}</span>`}</td>
+        <td class="small st-wide">${esc(jdetails(r.details))}</td><td class="hash st-hide" title="${esc(r.hash || '')}">${esc((r.hash || '').slice(0, 10) || '—')}</td></tr>`).join('')}</tbody></table></div>
+      <p class="muted tiny" style="margin-top:10px">Показаны последние ${rows.length} записей${list.length !== rows.length ? `, по фильтру ${list.length}` : ''}. Восстановление из копии выполняет администратор сервера.</p>`
+      : `<div class="card">${state('search', 'Нет событий по фильтру', '', '<button class="btn outline" data-jreset>Сбросить фильтр</button>')}</div>`;
+  };
+  const actions = [...new Set(rows.map(r => r.action))].sort();
+  el.innerHTML = `<div class="jstats" id="j-status"></div>
+    <div class="toolbar" style="margin-top:20px"><div class="search grow" style="max-width:360px">${ic('search')}<input class="input" data-search placeholder="Кто, действие или подробности" value="${esc(st.q)}" aria-label="Поиск по журналу"><kbd>/</kbd></div>
+      <select class="select" data-act aria-label="Действие" style="width:auto;min-width:200px"><option value="">Все действия</option>${actions.map(a => `<option ${st.act === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></div>
+    <div id="j-list"></div>`;
+  drawStatus(); drawList();
+  el.oninput = e => { if (e.target.matches('[data-search]')) { st.q = e.target.value; drawList(); } };
+  el.onchange = e => { if (e.target.matches('[data-act]')) { st.act = e.target.value; drawList(); } };
+  el.onclick = async ev => {
+    if (ev.target.closest('[data-jreset]')) { st.q = ''; st.act = ''; $('[data-search]', el).value = ''; $('[data-act]', el).value = ''; return drawList(); }
+    const vb = ev.target.closest('[data-verify]'), bb = ev.target.closest('[data-backup]');
+    if (!vb && !bb) return;
+    const btn = vb || bb; btn.classList.add('loading');
+    try {
+      if (bb) { const r = await api('backups', { method: 'POST', body: {} }); toast('success', 'Копия создана', `${r.name}, ${Math.round(r.bytes / 1024)} КБ`); }
+      else { const r = await api('journal/verify'); toast(r.ok ? 'success' : 'error', r.ok ? 'Журнал не изменялся' : 'Журнал нарушен', r.message); }
+      if (!alive(v)) return;
+      [rows, bks, chk] = await load();
+      if (alive(v)) { drawStatus(); drawList(); }
+    } catch (e) { toast('error', 'Не получилось', e.message || ''); btn.classList.remove('loading'); }
+  };
 }
 
 // ───────────────────────── Дизайн-система ─────────────────────────
@@ -1619,7 +1712,7 @@ function pSystem() {
 
     <h2 style="margin:48px 0 16px">Типографика · Onest</h2>
     <div class="card stack" style="gap:18px">
-      ${row('Показатель 104', '<span class="num" style="font-size:72px;line-height:1;letter-spacing:-.04em;font-weight:500">82<span style="font-size:32px">%</span></span>')}
+      ${row('Показатель 64', '<span class="num" style="font-size:72px;line-height:1;letter-spacing:-.04em;font-weight:500">82<span style="font-size:32px">%</span></span>')}
       ${row('Заголовок 40', '<span style="font-size:40px;letter-spacing:-.02em">Оперативная обстановка</span>')}
       ${row('H1 28 / 500', '<h1>Расселение</h1>')}
       ${row('H2 22 / 500', '<h2>Загрузка корпусов</h2>')}
@@ -1643,7 +1736,7 @@ function pSystem() {
       <div class="card"><div class="caps muted" style="margin-bottom:12px">Поля</div><div class="grid g2"><div class="field"><label>Табельный номер</label><input class="input" placeholder="1002"></div>
         <div class="field"><label>С ошибкой</label><input class="input" aria-invalid="true" value="99999"><span class="err">${ic('alert', 'sm')}Не найден</span></div>
         <div class="field"><label>Список</label><select class="select"><option>Пионерский лагерь</option></select></div><div class="field"><label>Отключено</label><input class="input" disabled value="Недоступно"></div></div></div>
-      <div class="card"><div class="caps muted" style="margin-bottom:12px">Навигация</div><div class="seg"><button aria-pressed="true">Все</button><button>Пионерский</button><button>Лагерь 2700</button></div>
+      <div class="card"><div class="caps muted" style="margin-bottom:12px">Навигация</div><div class="seg"><button aria-pressed="true">Все</button><button>Пионерский</button><button>Рудничный</button></div>
         <div class="tabs" style="margin-top:12px"><button aria-selected="true">Заезд<span class="cnt">137</span></button><button>Не размещены<span class="cnt danger">2</span></button><button>Выезд<span class="cnt">135</span></button></div>
         <div class="chips" style="margin-top:12px"><button class="chip" aria-pressed="true">Все<span class="cnt">250</span></button><button class="chip">Есть места<span class="cnt">62</span></button></div></div>
       <div class="card"><div class="caps muted" style="margin-bottom:12px">Уведомления</div><div class="stack">
@@ -1668,7 +1761,7 @@ function pSystem() {
     </div>
 
     <h2 style="margin:48px 0 16px">Движение</h2>
-    <div class="card"><dl class="dl" style="grid-template-columns:200px 1fr"><dt>Цвет, наведение</dt><dd>150 мс</dd><dt>Панели, окна</dt><dd>220 мс</dd><dt>Полосы, цифры</dt><dd>500–1100 мс</dd><dt>Рельеф на обзоре</dt><dd>прорисовка 1.8 с, волна каждые 7 с</dd><dt>Уменьшение движения</dt><dd>анимации отключаются</dd></dl></div>
+    <div class="card"><dl class="dl" style="grid-template-columns:200px 1fr"><dt>Цвет, наведение</dt><dd>150 мс</dd><dt>Панели, окна</dt><dd>220 мс</dd><dt>Полосы, цифры</dt><dd>500–1100 мс</dd><dt>Смена экрана</dt><dd>появление 240 мс, без декоративного движения</dd><dt>Нажатие</dt><dd>сжатие кнопки 1 px, плитки 3%</dd><dt>Уменьшение движения</dt><dd>анимации отключаются</dd></dl></div>
   </div>`;
   $('#root').innerHTML = html;
   document.title = 'Дизайн-система · Альянс Алтын';
