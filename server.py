@@ -175,6 +175,18 @@ CREATE TABLE IF NOT EXISTS journal(
   id INTEGER PRIMARY KEY, ts TEXT, actor TEXT, action TEXT, details TEXT, prev TEXT, hash TEXT);
 CREATE TABLE IF NOT EXISTS auth(
   token TEXT PRIMARY KEY, role TEXT, tab TEXT, name TEXT, camp TEXT, created TEXT);
+CREATE TABLE IF NOT EXISTS issues(
+  id INTEGER PRIMARY KEY, obj_kind TEXT NOT NULL CHECK(obj_kind IN ('room','facility')), obj_id TEXT NOT NULL,
+  camp TEXT NOT NULL, title TEXT NOT NULL, descr TEXT,
+  impact TEXT NOT NULL CHECK(impact IN ('attention','repair','closed')), critical INTEGER NOT NULL DEFAULT 0,
+  state TEXT NOT NULL CHECK(state IN ('open','works','finished','resolved','cancelled')),
+  request_id INTEGER REFERENCES requests(id), owner_tab TEXT, owner_name TEXT, started TEXT, eta TEXT,
+  created TEXT, updated TEXT, author TEXT, closed TEXT);
+CREATE INDEX IF NOT EXISTS issues_obj ON issues(obj_kind, obj_id, state);
+CREATE TABLE IF NOT EXISTS issue_events(
+  id INTEGER PRIMARY KEY, issue_id INTEGER NOT NULL REFERENCES issues(id), ts TEXT, actor TEXT, kind TEXT, text TEXT,
+  camp TEXT, obj_kind TEXT, obj_id TEXT);
+CREATE TABLE IF NOT EXISTS notice_seen(who TEXT PRIMARY KEY, last_id INTEGER NOT NULL DEFAULT 0);
 """
 
 DOW = {"Пн": 0, "Вт": 1, "Ср": 2, "Чт": 3, "Пт": 4, "Сб": 5, "Вс": 6}
@@ -193,6 +205,7 @@ def init_db(reset=False):
             con.execute(f"ALTER TABLE journal ADD COLUMN {c} TEXT")
     if one(con, "SELECT count(*) n FROM employees")["n"] == 0:
         seed(con)
+    migrate_repairs(con)
     ensure_sessions(con)
     con.close()
 
@@ -278,7 +291,7 @@ def journal_verify(con):
             return {"ok": False, "checked": n, "broken_at": r["id"], "legacy": legacy,
                     "message": f"Запись № {r['id']} изменена или удалена"}
         prev, n = r["hash"], n + 1
-    return {"ok": True, "checked": n, "legacy": legacy, "message": f"Журнал цел: проверено записей — {n}"}
+    return {"ok": True, "checked": n, "legacy": legacy, "message": f"Журнал цел: проверено записей: {n}"}
 
 
 # ───────────────────────────── резервные копии ─────────────────────────────
@@ -1267,6 +1280,7 @@ def rooms_view(con, day):
     fund = Fund(con)
     day = iso(day)
     guests = {g["id"]: g for g in rows(con, "SELECT * FROM guests")}
+    room_issues = issues_by_obj(con, "room")
     open_req = {}
     for r in rows(con, "SELECT room, priority FROM requests WHERE status NOT IN ('closed','rejected')"):
         x = open_req.setdefault(r["room"], {"open": 0, "critical": 0})
@@ -1305,30 +1319,34 @@ def rooms_view(con, day):
                     "shift": shifts[0] if len(shifts) == 1 else ("Смешанная" if shifts else None),
                     "occupied": occupied, "free": room["beds"] - occupied, "bed_list": beds,
                     "violation": room["status"] == "repair" and occupied > 0,
+                    "issue": obj_summary(room_issues.get(rid, [])),
                     "requests": open_req.get(rid, {"open": 0, "critical": 0})})
     out.sort(key=lambda r: (r["camp"] != CAMP_P, r["building"], r["floor"], r["id"]))
     return out
 
 
 def set_room_status(con, user, room_id, status, note, confirm=False):
+    """Совместимость: «Закрыть на ремонт» создаёт запись о ремонте, «Вернуть в работу» подтверждает доступность."""
     if status not in ("work", "repair"):
         raise ApiError(400, "BAD_STATUS", "Статус: work или repair")
     room = one(con, "SELECT * FROM rooms WHERE id=?", (room_id,))
     if not room:
         raise ApiError(404, "NOT_FOUND", "Комната не найдена")
-    day = iso(TODAY)
-    residents = rows(con, "SELECT s.* FROM stays s JOIN beds b ON b.id=s.bed WHERE b.room=? AND s.end>?",
-                     (room_id, day))
-    if status == "repair" and residents and not confirm:
-        raise ApiError(409, "ROOM_OCCUPIED", f"В комнате {room_id} есть проживающие или будущие заезды. "
-                       "После перевода на ремонт их нужно переселить",
-                       {"residents": residents})
-    con.execute("BEGIN")
-    con.execute("UPDATE rooms SET status=?, status_note=? WHERE id=?", (status, note or None, room_id))
-    journal(con, user["name"], "Статус комнаты",
-            f"{room_id}: {'на ремонте' if status == 'repair' else 'работает'}" + (f". {note}" if note else ""))
-    con.execute("COMMIT")
-    return {"ok": True, "to_relocate": residents if status == "repair" else []}
+    if status == "repair":
+        residents = room_residents(con, room_id)
+        create_issue(con, user, {"obj_kind": "room", "obj_id": room_id, "title": (note or "").strip() or "Ремонт комнаты",
+                                 "impact": "repair", "confirm": confirm})
+        return {"ok": True, "to_relocate": residents}
+    act = rows(con, "SELECT * FROM issues WHERE obj_kind='room' AND obj_id=? AND state IN ('open','works','finished')",
+               (room_id,))
+    busy = [i for i in act if i["state"] != "finished" and i["impact"] != "attention"]
+    if busy:
+        raise ApiError(409, "REPAIR_IN_PROGRESS", "В комнате ещё идут работы: " + "; ".join(i["title"] for i in busy)
+                       + ". Дождитесь завершения от мастера или отмените ремонт", {"issues": [i["id"] for i in busy]})
+    for i in act:
+        if i["state"] == "finished":
+            issue_action(con, user, i["id"], {"action": "confirm", "comment": note or ""})
+    return {"ok": True, "to_relocate": []}
 
 
 def move_candidates(con, stay_id):
@@ -1435,7 +1453,9 @@ def sessions_view(con, user, camp=None, date_from=None, date_to=None, facility_i
         mine = {b["session_id"]: b for b in rows(con, "SELECT * FROM bookings WHERE tab=? AND status='booked'", (user["tab"],))}
         emp = one(con, "SELECT * FROM employees WHERE tab=?", (user["tab"],))
     now = now_ts()
+    fac_issues = issues_by_obj(con, "facility")
     for s in out:
+        s["facility_state"] = obj_summary(fac_issues.get(str(s["facility_id"]), []))
         s["free"] = s["capacity"] - s["booked"]
         s["past"] = dt.datetime.fromisoformat(f"{s['date']}T{s['start']}") <= now
         if emp:
@@ -1453,6 +1473,10 @@ def book(con, user, session_id):
         raise ApiError(404, "NOT_FOUND", "Занятие не найдено")
     if dt.datetime.fromisoformat(f"{s['date']}T{s['start']}") <= now_ts():
         raise ApiError(409, "SESSION_STARTED", "Занятие уже началось или прошло")
+    fs = obj_summary(issues_by_obj(con, "facility").get(str(s["facility_id"]), []))
+    if fs and fs["blocking"]:
+        raise ApiError(409, "FACILITY_CLOSED", f"«{s['facility']}»: {fs['label'].lower()}. {fs['title']}. "
+                       + (f"Ожидаемое завершение {_fmt(fs['eta'])}" if fs["eta"] else "Срок завершения не определён"))
     stay = on_site(con, tab, s["date"])
     if not stay:
         raise ApiError(409, "NOT_ON_SITE", "В эту дату вы не на вахте. Запись доступна только на дни проживания в лагере")
@@ -1547,7 +1571,7 @@ DEVICE_KEY = os.environ.get("ALTYN_DEVICE_KEY", "altyn-demo-device")
 
 
 def device_pass(con, key, body):
-    """Проход человека через терминал «Взгляд»: ставит отметку посещения по записи на сегодня. Ключ устройства — заголовок X-Device-Key."""
+    """Проход человека через терминал «Взгляд»: ставит отметку посещения по записи на сегодня. Ключ устройства передаётся в заголовке X-Device-Key."""
     if not hmac.compare_digest(str(key or ""), DEVICE_KEY):
         raise ApiError(401, "DEVICE_KEY", "Неверный ключ устройства")
     tab = str(body.get("tab", "")).strip()
@@ -1671,6 +1695,9 @@ def get_request(con, user, rid):
     if user["role"] == "worker" and r["author_tab"] != user["tab"]:
         raise ApiError(403, "FORBIDDEN", "Это заявка другого сотрудника")
     r["events"] = rows(con, "SELECT * FROM request_events WHERE request_id=? ORDER BY id", (rid,))
+    r["issues"] = [issue_view(con, i) for i in rows(con, "SELECT * FROM issues WHERE request_id=? ORDER BY id", (rid,))]
+    if r["room"]:
+        r["room_state"] = obj_summary(issues_by_obj(con, "room").get(r["room"], []))
     r["overdue"] = r["status"] not in ("done", "closed", "rejected") and r["due"] and r["due"] < now_ts().isoformat()
     return r
 
@@ -1762,6 +1789,7 @@ def request_action(con, user, rid, body):
         args += [user["tab"], user["name"]]
     con.execute(f"UPDATE requests SET {', '.join(sets)} WHERE id=?", args + [rid])
     req_event(con, rid, user["name"], act, msg + (f". {text}" if text else ""))
+    sync_issues_from_request(con, one(con, "SELECT * FROM requests WHERE id=?", (rid,)), act, user)
     con.execute("COMMIT")
     return get_request(con, user, rid)
 
@@ -1771,6 +1799,448 @@ def masters(con):
                      "JOIN stays s ON s.pid=e.tab AND s.start<=? AND ?<s.end JOIN beds b ON b.id=s.bed "
                      "WHERE e.dept='Ремонтная служба' AND e.position!='Токарь' ORDER BY e.position, e.fio",
                 (iso(TODAY), iso(TODAY)))
+
+
+# ───────────────────────────── ремонты и неполадки ─────────────────────────────
+# Техническое состояние объекта (комнаты или спортобъекта) отделено от заявки:
+#   заявка говорит, что делает мастер; неисправность говорит, можно ли пользоваться объектом.
+# Итоговая доступность объекта считается по всем его активным неисправностям.
+
+ISSUE_IMPACT = {"attention": "Пользоваться можно", "repair": "Идёт ремонт", "closed": "Пользоваться запрещено"}
+ISSUE_STATE = {"open": "Обнаружена", "works": "Идут работы", "finished": "Работы завершены",
+               "resolved": "Устранена", "cancelled": "Отменена"}
+AVAIL = {  # код: (подпись, закрыт ли объект)
+    "ok": ("Доступно", False),
+    "attention": ("Требует внимания", False),
+    "repair": ("Ремонт", True),
+    "closed": ("Недоступно", True),
+    "finished": ("Ремонт завершён", True),
+}
+ACTIVE_STATES = ("open", "works", "finished")
+ISSUE_WRITE = ("master", "commandant")
+
+
+def issue_avail(i):
+    """Вклад одной активной неисправности в доступность объекта."""
+    if i["state"] == "finished":
+        return "finished"
+    return {"attention": "attention", "repair": "repair", "closed": "closed"}[i["impact"]]
+
+
+def object_avail(issues):
+    codes = {issue_avail(i) for i in issues if i["state"] in ACTIVE_STATES}
+    for c in ("closed", "repair", "finished", "attention"):
+        if c in codes:
+            return c
+    return "ok"
+
+
+def active_issues(con, kind=None):
+    q = "SELECT * FROM issues WHERE state IN ('open','works','finished')"
+    a = []
+    if kind:
+        q += " AND obj_kind=?"
+        a.append(kind)
+    return rows(con, q + " ORDER BY critical DESC, id", a)
+
+
+def issues_by_obj(con, kind):
+    out = {}
+    for i in active_issues(con, kind):
+        out.setdefault(i["obj_id"], []).append(i)
+    return out
+
+
+def obj_summary(issues):
+    """Короткая сводка для плитки, строки списка и сеанса спорта."""
+    if not issues:
+        return None
+    code = object_avail(issues)
+    top = sorted(issues, key=lambda i: ({"closed": 0, "repair": 1, "finished": 2, "attention": 3}[issue_avail(i)],
+                                        -i["critical"], i["id"]))[0]
+    etas = [i["eta"] for i in issues if i["eta"] and i["state"] in ("open", "works") and i["impact"] != "attention"]
+    return {"avail": code, "label": AVAIL[code][0], "blocking": AVAIL[code][1], "title": top["title"],
+            "eta": max(etas) if etas else None, "count": len(issues), "critical": any(i["critical"] for i in issues),
+            "top_id": top["id"]}
+
+
+def obj_name(con, kind, obj_id):
+    if kind == "room":
+        r = one(con, "SELECT * FROM rooms WHERE id=?", (obj_id,))
+        if not r:
+            return None, None
+        num = obj_id.split("-", 1)[1] if "-" in obj_id else obj_id
+        bn = BUILDING_NAMES.get(r["building"], r["building"])
+        return f"Комната {num}, {bn[:1].upper() + bn[1:]} ({r['building']})", r["camp"]
+    f = one(con, "SELECT * FROM facilities WHERE id=?", (int(obj_id),)) if str(obj_id).isdigit() else None
+    if not f:
+        return None, None
+    return f["name"], f["camp"]
+
+
+def issue_event(con, issue, actor, kind, text):
+    con.execute("INSERT INTO issue_events(issue_id,ts,actor,kind,text,camp,obj_kind,obj_id) VALUES(?,?,?,?,?,?,?,?)",
+                (issue["id"], now_ts().isoformat(), actor, kind, text, issue["camp"], issue["obj_kind"], issue["obj_id"]))
+
+
+def sync_object(con, kind, obj_id):
+    """Переносит итоговую доступность в rooms.status: от него зависят расселение, переселение и проверка плана."""
+    if kind != "room":
+        return
+    iss = rows(con, "SELECT * FROM issues WHERE obj_kind='room' AND obj_id=? AND state IN ('open','works','finished')",
+               (obj_id,))
+    s = obj_summary(iss)
+    status = "repair" if s and s["blocking"] else "work"
+    con.execute("UPDATE rooms SET status=?, status_note=? WHERE id=?", (status, s["title"] if s else None, obj_id))
+
+
+def room_residents(con, room_id):
+    return rows(con, "SELECT s.* FROM stays s JOIN beds b ON b.id=s.bed WHERE b.room=? AND s.end>?",
+                (room_id, iso(TODAY)))
+
+
+def _eta(v):
+    v = (v or "").strip() if isinstance(v, str) else v
+    if not v:
+        return None
+    try:
+        d = dt.date.fromisoformat(str(v)[:10])
+    except ValueError:
+        raise ApiError(400, "BAD_ETA", "Дата завершения в формате ГГГГ-ММ-ДД")
+    if d < TODAY:
+        raise ApiError(400, "ETA_PAST", "Планируемая дата завершения не может быть в прошлом")
+    return iso(d)
+
+
+def _fmt(d):
+    return f"{d[8:10]}.{d[5:7]}.{d[:4]}" if d else ""
+
+
+def issue_view(con, i, events=False):
+    name, _ = obj_name(con, i["obj_kind"], i["obj_id"])
+    i = dict(i)
+    i["obj_name"] = name
+    i["avail"] = issue_avail(i) if i["state"] in ACTIVE_STATES else ("ok" if i["state"] == "resolved" else None)
+    i["overdue"] = bool(i["eta"] and i["state"] in ("open", "works") and i["eta"] < iso(TODAY))
+    if i["request_id"]:
+        r = one(con, "SELECT id, title, status, assignee_name, created, due FROM requests WHERE id=?", (i["request_id"],))
+        i["request"] = r
+    if events:
+        i["events"] = rows(con, "SELECT * FROM issue_events WHERE issue_id=? ORDER BY id", (i["id"],))
+    return i
+
+
+def list_issues(con, user, args):
+    q = "SELECT * FROM issues WHERE 1=1"
+    a = []
+    scope = args.get("scope", "active")
+    if scope == "active":
+        q += " AND state IN ('open','works','finished')"
+    elif scope == "closed":
+        q += " AND state IN ('resolved','cancelled')"
+    camp = args.get("camp")
+    if user["role"] in ("worker", "instructor"):
+        camp = worker_camp(con, user)
+    if camp:
+        q += " AND camp=?"
+        a.append(camp)
+    if args.get("room"):
+        q += " AND obj_kind='room' AND obj_id=?"
+        a.append(args["room"])
+    if args.get("facility"):
+        q += " AND obj_kind='facility' AND obj_id=?"
+        a.append(str(args["facility"]))
+    if args.get("request"):
+        q += " AND request_id=?"
+        a.append(int(args["request"]))
+    q += (" ORDER BY CASE state WHEN 'open' THEN 0 WHEN 'works' THEN 0 WHEN 'finished' THEN 1 ELSE 2 END, "
+          "CASE impact WHEN 'closed' THEN 0 WHEN 'repair' THEN 1 ELSE 2 END, critical DESC, updated DESC LIMIT 300")
+    return [issue_view(con, i) for i in rows(con, q, a)]
+
+
+def worker_camp(con, user):
+    if user["role"] == "worker":
+        st = on_site(con, user["tab"], iso(TODAY))
+        if st:
+            return st["camp"]
+    return user.get("camp")
+
+
+def get_issue(con, user, iid, events=True):
+    i = one(con, "SELECT * FROM issues WHERE id=?", (iid,))
+    if not i:
+        raise ApiError(404, "NOT_FOUND", "Запись о ремонте не найдена")
+    return issue_view(con, i, events)
+
+
+def create_issue(con, user, body):
+    if user["role"] not in ISSUE_WRITE:
+        raise ApiError(403, "FORBIDDEN", "Отметить ремонт может мастер или комендант")
+    kind = body.get("obj_kind") or "room"
+    if kind not in ("room", "facility"):
+        raise ApiError(400, "BAD_OBJECT", "Объект: комната или спортобъект")
+    obj_id = str(body.get("obj_id") or "").strip()
+    name, camp = obj_name(con, kind, obj_id)
+    if not name:
+        raise ApiError(400, "BAD_OBJECT", f"Объект «{obj_id}» не найден")
+    title = (body.get("title") or "").strip()
+    if len(title) < 3:
+        raise ApiError(400, "TITLE_REQUIRED", "Опишите, что неисправно")
+    impact = body.get("impact") or "repair"
+    if impact not in ISSUE_IMPACT:
+        raise ApiError(400, "BAD_IMPACT", "Укажите, можно ли пользоваться объектом")
+    eta = _eta(body.get("eta"))
+    req_id = body.get("request_id")
+    if req_id:
+        r = one(con, "SELECT * FROM requests WHERE id=?", (int(req_id),))
+        if not r:
+            raise ApiError(400, "BAD_REQUEST", "Заявка не найдена")
+        if kind != "room" or r["room"] != obj_id:
+            raise ApiError(400, "REQUEST_OTHER_ROOM", "Заявка относится к другой комнате")
+        req_id = r["id"]
+    start = bool(body.get("start")) and user["role"] == "master"
+    if kind == "room" and impact != "attention" and not body.get("confirm"):
+        res = room_residents(con, obj_id)
+        if res:
+            raise ApiError(409, "ROOM_OCCUPIED", f"В комнате есть проживающие или будущие заезды. "
+                           "После закрытия комнаты их нужно переселить", {"residents": res})
+    ts = now_ts().isoformat()
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        cur = con.execute(
+            "INSERT INTO issues(obj_kind,obj_id,camp,title,descr,impact,critical,state,request_id,owner_tab,owner_name,"
+            "started,eta,created,updated,author) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (kind, obj_id, camp, title, (body.get("descr") or "").strip() or None, impact, 1 if body.get("critical") else 0,
+             "works" if start else "open", req_id, user.get("tab") if user["role"] == "master" else None,
+             user["name"] if user["role"] == "master" else None, iso(TODAY) if start else None, eta, ts, ts, user["name"]))
+        i = one(con, "SELECT * FROM issues WHERE id=?", (cur.lastrowid,))
+        parts = [f"{name}: {title}", ISSUE_IMPACT[impact].lower()]
+        if i["critical"]:
+            parts.append("критично")
+        parts.append(f"завершение до {_fmt(eta)}" if eta else "срок завершения не определён")
+        issue_event(con, i, user["name"], "created", ". ".join(p[0].upper() + p[1:] for p in parts))
+        if start:
+            issue_event(con, i, user["name"], "start", "Начат ремонт")
+        if req_id:
+            req_event(con, req_id, user["name"], "comment", f"Отмечено техническое состояние: {ISSUE_IMPACT[impact].lower()}")
+        sync_object(con, kind, obj_id)
+        journal(con, user["name"], "Ремонт: отмечен", f"№ {i['id']}, {name}, {ISSUE_IMPACT[impact].lower()}")
+        con.execute("COMMIT")
+    except Exception:
+        if con.in_transaction:
+            con.execute("ROLLBACK")
+        raise
+    return get_issue(con, user, i["id"])
+
+
+ISSUE_ACTIONS = {  # действие: (из состояний, роли)
+    "start": (("open",), ("master",)),
+    "update": (("open", "works", "finished"), ("master", "commandant")),
+    "finish": (("open", "works"), ("master",)),
+    "confirm": (("finished",), ("commandant",)),
+    "resume": (("finished",), ("master", "commandant")),
+    "cancel": (("open", "works", "finished"), ("master", "commandant")),
+    "comment": (("open", "works", "finished", "resolved", "cancelled"), ("master", "commandant")),
+}
+
+
+def issue_action(con, user, iid, body):
+    i = one(con, "SELECT * FROM issues WHERE id=?", (iid,))
+    if not i:
+        raise ApiError(404, "NOT_FOUND", "Запись о ремонте не найдена")
+    act = body.get("action")
+    if act not in ISSUE_ACTIONS:
+        raise ApiError(400, "BAD_ACTION", "Неизвестное действие")
+    states, roles = ISSUE_ACTIONS[act]
+    if user["role"] not in roles:
+        raise ApiError(403, "FORBIDDEN", "Это действие недоступно для вашей роли")
+    if i["state"] not in states:
+        raise ApiError(409, "BAD_STATE", f"Ремонт уже в состоянии «{ISSUE_STATE[i['state']]}». Обновите карточку")
+    if user["role"] == "master" and i["owner_tab"] and i["owner_tab"] != user["tab"] \
+            and act in ("update", "finish", "resume", "cancel"):
+        raise ApiError(403, "NOT_OWNER", f"Ремонтом занимается {i['owner_name']}")
+    text = (body.get("comment") or "").strip()
+    if act in ("finish", "cancel", "comment") and not text:
+        raise ApiError(400, "COMMENT_REQUIRED", "Добавьте комментарий")
+    name, _ = obj_name(con, i["obj_kind"], i["obj_id"])
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        sets, events = {}, []
+        if act == "start":
+            sets = {"state": "works", "started": iso(TODAY), "owner_tab": user["tab"], "owner_name": user["name"]}
+            events.append(("start", "Начат ремонт"))
+        elif act == "update":
+            if "eta" in body:
+                eta = _eta(body.get("eta"))
+                if eta != i["eta"]:
+                    sets["eta"] = eta
+                    if not eta:
+                        events.append(("eta", "Срок завершения снят: пока не определён"))
+                    elif i["eta"]:
+                        events.append(("eta", f"Срок завершения перенесён: {_fmt(i['eta'])} → {_fmt(eta)}"))
+                    else:
+                        events.append(("eta", f"Установлен срок завершения: {_fmt(eta)}"))
+            if body.get("impact") and body["impact"] != i["impact"]:
+                if body["impact"] not in ISSUE_IMPACT:
+                    raise ApiError(400, "BAD_IMPACT", "Неизвестное состояние")
+                if i["obj_kind"] == "room" and body["impact"] != "attention" and i["impact"] == "attention" \
+                        and room_residents(con, i["obj_id"]) and not body.get("confirm"):
+                    con.execute("ROLLBACK")
+                    raise ApiError(409, "ROOM_OCCUPIED", "В комнате есть проживающие. После закрытия их нужно переселить",
+                                   {"residents": room_residents(con, i["obj_id"])})
+                sets["impact"] = body["impact"]
+                events.append(("impact", {"closed": "Объект стал недоступен: пользоваться запрещено",
+                                          "repair": "Идёт ремонт, объект закрыт для заселения и записи",
+                                          "attention": "Пользоваться снова можно, неисправность пока не устранена"}[body["impact"]]))
+            if "critical" in body and bool(body["critical"]) != bool(i["critical"]):
+                sets["critical"] = 1 if body["critical"] else 0
+                events.append(("critical", "Отмечено как критичное" if body["critical"] else "Снята отметка «критично»"))
+            if user["role"] == "master" and not i["owner_tab"]:
+                sets.update(owner_tab=user["tab"], owner_name=user["name"])
+            if not events:
+                con.execute("ROLLBACK")
+                return get_issue(con, user, iid)
+        elif act == "finish":
+            if i["impact"] == "attention":
+                sets = {"state": "resolved", "closed": now_ts().isoformat()}
+                events.append(("resolved", f"Неисправность устранена. {text}"))
+            else:
+                sets = {"state": "finished"}
+                events.append(("finish", f"Ремонт завершён, ждёт подтверждения коменданта. {text}"))
+            if not i["owner_tab"]:
+                sets.update(owner_tab=user["tab"], owner_name=user["name"])
+        elif act == "confirm":
+            sets = {"state": "resolved", "closed": now_ts().isoformat()}
+            events.append(("resolved", "Доступность подтверждена. Объект снова доступен" + (f". {text}" if text else "")))
+        elif act == "resume":
+            sets = {"state": "works"}
+            events.append(("resume", "Работы возобновлены" + (f". {text}" if text else "")))
+        elif act == "cancel":
+            sets = {"state": "cancelled", "closed": now_ts().isoformat()}
+            events.append(("cancel", f"Ремонт отменён. {text}"))
+        elif act == "comment":
+            events.append(("comment", text))
+        sets["updated"] = now_ts().isoformat()
+        con.execute(f"UPDATE issues SET {', '.join(k + '=?' for k in sets)} WHERE id=?", list(sets.values()) + [iid])
+        for k, t in events:
+            issue_event(con, i, user["name"], k, t)
+        sync_object(con, i["obj_kind"], i["obj_id"])
+        if act != "comment":
+            journal(con, user["name"], "Ремонт: изменение", f"№ {iid}, {name}: {events[0][1][:120]}")
+        con.execute("COMMIT")
+    except Exception:
+        if con.in_transaction:
+            con.execute("ROLLBACK")
+        raise
+    return get_issue(con, user, iid)
+
+
+def sync_issues_from_request(con, req, act, user):
+    """Заявка двигает связанный ремонт, но её закрытие не открывает объект: доступность подтверждает комендант."""
+    linked = rows(con, "SELECT * FROM issues WHERE request_id=? AND state IN ('open','works','finished')", (req["id"],))
+    for i in linked:
+        sets, ev = {}, None
+        if act in ("take", "start") and i["state"] == "open":
+            sets = {"state": "works", "started": iso(TODAY), "owner_tab": user["tab"], "owner_name": user["name"]}
+            ev = ("start", f"Начат ремонт по заявке № {req['id']}")
+        elif act == "done" and i["state"] in ("open", "works"):
+            if i["impact"] == "attention":
+                sets = {"state": "resolved", "closed": now_ts().isoformat()}
+                ev = ("resolved", f"Заявка № {req['id']} выполнена, неисправность устранена")
+            else:
+                sets = {"state": "finished"}
+                ev = ("finish", f"Заявка № {req['id']} выполнена. Ремонт завершён, ждёт подтверждения коменданта")
+        elif act == "reopen" and i["state"] == "finished":
+            sets = {"state": "works"}
+            ev = ("resume", f"Заявка № {req['id']} возвращена в работу, работы возобновлены")
+        elif act == "reject" and i["state"] == "open":
+            sets = {"state": "cancelled", "closed": now_ts().isoformat()}
+            ev = ("cancel", f"Заявка № {req['id']} отклонена, ремонт отменён")
+        elif act == "assign" and not i["owner_tab"] and req.get("assignee_tab"):
+            sets = {"owner_tab": req["assignee_tab"], "owner_name": req["assignee_name"]}
+            ev = ("owner", f"Ответственный: {req['assignee_name']}")
+        if not sets:
+            continue
+        sets["updated"] = now_ts().isoformat()
+        con.execute(f"UPDATE issues SET {', '.join(k + '=?' for k in sets)} WHERE id=?", list(sets.values()) + [i["id"]])
+        issue_event(con, i, user["name"], *ev)
+        sync_object(con, i["obj_kind"], i["obj_id"])
+
+
+def repairs_summary(con):
+    act = active_issues(con)
+    today = iso(TODAY)
+    out = {}
+    for camp in (CAMP_P, CAMP_L):
+        mine = [i for i in act if i["camp"] == camp]
+        objs = {}
+        for i in mine:
+            objs.setdefault((i["obj_kind"], i["obj_id"]), []).append(i)
+        av = [object_avail(v) for v in objs.values()]
+        out[camp] = {
+            "repair": av.count("repair"), "closed": av.count("closed"), "finished": av.count("finished"),
+            "attention": av.count("attention"),
+            "critical": sum(1 for i in mine if i["critical"]),
+            "overdue": sum(1 for i in mine if i["eta"] and i["state"] in ("open", "works") and i["eta"] < today),
+            "unavailable": [{"kind": k[0], "id": k[1], "name": obj_name(con, k[0], k[1])[0], "avail": object_avail(v),
+                             "eta": obj_summary(v)["eta"], "title": obj_summary(v)["title"]}
+                            for k, v in objs.items() if AVAIL[object_avail(v)][1]],
+        }
+    recent = rows(con, "SELECT e.*, i.title FROM issue_events e JOIN issues i ON i.id=e.issue_id "
+                       "WHERE e.kind!='comment' ORDER BY e.id DESC LIMIT 6")
+    for e in recent:
+        e["obj_name"] = obj_name(con, e["obj_kind"], e["obj_id"])[0]
+    return {"camps": out, "recent": recent}
+
+
+NOTICE_KINDS_PUBLIC = ("created", "start", "impact", "eta", "finish", "resolved", "cancel", "resume")
+
+
+def notice_key(user):
+    return f"{user['role']}:{user.get('tab') or user['name']}"
+
+
+def notices(con, user, limit=30):
+    q = "SELECT * FROM issue_events WHERE kind IN (%s)" % ",".join("?" * len(NOTICE_KINDS_PUBLIC))
+    a = list(NOTICE_KINDS_PUBLIC)
+    if user["role"] in ("worker", "instructor"):
+        q += " AND camp=?"
+        a.append(worker_camp(con, user))
+    if user["role"] == "instructor":
+        q += " AND obj_kind='facility'"
+    seen = one(con, "SELECT last_id FROM notice_seen WHERE who=?", (notice_key(user),))
+    last = seen["last_id"] if seen else 0
+    items = rows(con, q + " ORDER BY id DESC LIMIT ?", a + [limit])
+    unread = one(con, "SELECT count(*) n FROM (" + q + " AND id>?)", a + [last])["n"]
+    for e in items:
+        e["obj_name"] = obj_name(con, e["obj_kind"], e["obj_id"])[0]
+        e["new"] = e["id"] > last
+    return {"unread": unread, "last_seen": last, "items": items,
+            "max_id": items[0]["id"] if items else 0}
+
+
+def notices_seen(con, user, last_id):
+    con.execute("INSERT INTO notice_seen(who,last_id) VALUES(?,?) ON CONFLICT(who) DO UPDATE SET "
+                "last_id=max(last_id, excluded.last_id)", (notice_key(user), int(last_id or 0)))
+    return {"ok": True}
+
+
+def migrate_repairs(con):
+    """Комнаты, которые числятся на ремонте по выгрузке, получают запись о ремонте без выдуманных дат."""
+    legacy = rows(con, "SELECT r.* FROM rooms r WHERE r.status='repair' AND NOT EXISTS "
+                       "(SELECT 1 FROM issues i WHERE i.obj_kind='room' AND i.obj_id=r.id AND i.state IN ('open','works','finished'))")
+    if not legacy:
+        return
+    con.execute("BEGIN")
+    ts = now_ts().isoformat()
+    for r in legacy:
+        cur = con.execute("INSERT INTO issues(obj_kind,obj_id,camp,title,impact,critical,state,created,updated,author) "
+                          "VALUES('room',?,?,?,'repair',0,'works',?,?,?)",
+                          (r["id"], r["camp"], r["status_note"] or "Ремонт комнаты", ts, ts, "Жилой фонд"))
+        i = one(con, "SELECT * FROM issues WHERE id=?", (cur.lastrowid,))
+        issue_event(con, i, "Жилой фонд", "created", "Комната числится на ремонте по данным жилого фонда. "
+                    "Дата начала и срок завершения не указаны")
+    con.execute("COMMIT")
 
 
 # ───────────────────────────── обзор ─────────────────────────────
@@ -1862,6 +2332,7 @@ def overview(con):
                           "GROUP BY s.end ORDER BY s.end", (day, iso(TODAY + dt.timedelta(days=7))))
     return {
         "today": day, "now": now_ts().isoformat(), "camps": list(camps.values()), "violations": violations,
+        "repairs": repairs_summary(con),
         "guest_forecast": forecast, "women_floor": {
             "beds": sum(1 for b in fund.beds.values() if fund.rooms[b["room"]]["women"]),
             "occupied": sum(1 for b in fund.beds.values() if fund.rooms[b["room"]]["women"] and fund.occupant(b["id"], day)),
@@ -1891,7 +2362,8 @@ def me(con, user):
                               "WHERE b.room=? AND s.start<=? AND ?<s.end AND s.pid!=?",
                          (b["room"], iso(TODAY), iso(TODAY), user["tab"]))
             partner = one(con, "SELECT tab, fio FROM employees WHERE tab=?", (e["partner"],)) if e and e["partner"] else None
-            out["stay"] = {**st, "room": room, "roommates": mates, "partner": partner}
+            out["stay"] = {**st, "room": room, "roommates": mates, "partner": partner,
+                           "room_issues": [issue_view(con, i) for i in issues_by_obj(con, "room").get(b["room"], [])]}
         if user["role"] == "worker":
             out["bookings"] = rows(con, "SELECT b.*, s.date, s.start, s.end, f.name facility FROM bookings b "
                                         "JOIN sessions s ON s.id=b.session_id JOIN facilities f ON f.id=s.facility_id "
@@ -2113,7 +2585,8 @@ class Handler(BaseHTTPRequestHandler):
             return me(con, user)
         if key == ("GET", "meta"):
             return {"categories": REQUEST_CATEGORIES, "priorities": {k: {"label": v[0], "hours": v[1]} for k, v in PRIORITIES.items()},
-                    "statuses": REQ_STATUS, "today": iso(TODAY), "camps": [CAMP_P, CAMP_L], "roles": ROLES}
+                    "statuses": REQ_STATUS, "today": iso(TODAY), "camps": [CAMP_P, CAMP_L], "roles": ROLES,
+                    "avail": {k: v[0] for k, v in AVAIL.items()}, "issue_impact": ISSUE_IMPACT, "issue_state": ISSUE_STATE}
         if key == ("GET", "overview"):
             need(user, "overview")
             return overview(con)
@@ -2154,6 +2627,22 @@ class Handler(BaseHTTPRequestHandler):
         if key == ("POST", "sandbox"):
             need(user, "imports")
             return sandbox(con, self._json())
+        # ремонты и неполадки
+        if p[0] == "issues":
+            if method == "GET" and len(p) == 1:
+                return list_issues(con, user, q)
+            if method == "POST" and len(p) == 1:
+                return create_issue(con, user, self._json())
+            if method == "GET" and len(p) == 2:
+                return get_issue(con, user, int(p[1]))
+            if method == "POST" and len(p) == 3 and p[2] == "action":
+                return issue_action(con, user, int(p[1]), self._json())
+        if key == ("GET", "repairs"):
+            return repairs_summary(con)
+        if key == ("GET", "notices"):
+            return notices(con, user)
+        if key == ("POST", "notices"):
+            return notices_seen(con, user, self._json().get("last_id"))
         # импорт
         if p[0] == "imports":
             need(user, "imports")

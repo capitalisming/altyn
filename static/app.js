@@ -89,6 +89,8 @@ const IC = {
   palette: '<circle cx="13.5" cy="6.5" r="1"/><circle cx="17.5" cy="10.5" r="1"/><circle cx="8.5" cy="7.5" r="1"/><circle cx="6.5" cy="12.5" r="1"/><path d="M12 2a10 10 0 0 0 0 20c1 0 1.7-.8 1.7-1.7 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.8-1.7 1.7-1.7h2A5.5 5.5 0 0 0 22 11c0-5-4.5-9-10-9z"/>',
   lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   chevron: '<path d="M9 6l6 6-6 6"/>',
+  bell: '<path d="M6 8a6 6 0 1 1 12 0c0 6.5 2.5 8.5 2.5 8.5h-17S6 14.5 6 8"/><path d="M10.3 20.5a2 2 0 0 0 3.4 0"/>',
+  barrier: '<rect x="3" y="6" width="18" height="6" rx="1"/><path d="M8 6l-3.5 6M14 6l-3.5 6M20 6l-3.5 6M6 12v8M18 12v8M4 20h4M16 20h4"/>',
 };
 const ic = (n, cls = '') => `<svg class="ico ${cls}" viewBox="0 0 24 24" aria-hidden="true">${IC[n] || ''}</svg>`;
 
@@ -104,16 +106,16 @@ const S = {
 };
 
 const NAV = {
-  worker: [['home', 'Моя вахта', 'home'], ['sport', 'Спорт', 'dumbbell'], ['requests', 'Заявки', 'wrench']],
-  commandant: [['overview', 'Обзор', 'gauge'], ['rooms', 'Комнаты', 'bed'], ['allocation', 'Расселение', 'users'], ['requests', 'Заявки', 'wrench'], ['stats', 'Спорт', 'dumbbell'], ['journal', 'Журнал', 'shield']],
-  master: [['requests', 'Заявки', 'wrench'], ['rooms', 'Комнаты', 'bed']],
-  instructor: [['sport', 'Занятия', 'dumbbell'], ['stats', 'Посещаемость', 'chart']],
-  manager: [['overview', 'Обзор', 'gauge'], ['rooms', 'Комнаты', 'bed'], ['requests', 'Заявки', 'wrench'], ['stats', 'Спорт', 'dumbbell'], ['journal', 'Журнал', 'shield']],
+  worker: [['home', 'Моя вахта', 'home'], ['sport', 'Спорт', 'dumbbell'], ['requests', 'Заявки', 'wrench'], ['repairs', 'Ремонты', 'barrier']],
+  commandant: [['overview', 'Обзор', 'gauge'], ['rooms', 'Комнаты', 'bed'], ['repairs', 'Ремонты', 'barrier'], ['allocation', 'Расселение', 'users'], ['requests', 'Заявки', 'wrench'], ['stats', 'Спорт', 'dumbbell'], ['journal', 'Журнал', 'shield']],
+  master: [['requests', 'Заявки', 'wrench'], ['repairs', 'Ремонты', 'barrier'], ['rooms', 'Комнаты', 'bed']],
+  instructor: [['sport', 'Занятия', 'dumbbell'], ['stats', 'Посещаемость', 'chart'], ['repairs', 'Ремонты', 'barrier']],
+  manager: [['overview', 'Обзор', 'gauge'], ['rooms', 'Комнаты', 'bed'], ['repairs', 'Ремонты', 'barrier'], ['requests', 'Заявки', 'wrench'], ['stats', 'Спорт', 'dumbbell'], ['journal', 'Журнал', 'shield']],
 };
 const TITLES = {
   home: ['Моя вахта', 'Комната, даты и записи'], overview: ['Обзор', 'Оперативная обстановка двух лагерей'],
   rooms: ['Комнаты', 'Жилой фонд и занятость'], allocation: ['Расселение', 'Загрузка списка и распределение'],
-  requests: ['Заявки', 'Ремонт и неисправности'], sport: ['Спорт', 'Расписание и запись'],
+  requests: ['Заявки', 'Ремонт и неисправности'], repairs: ['Ремонты', 'Где идут работы и что недоступно'], sport: ['Спорт', 'Расписание и запись'],
   stats: ['Спорт', 'Загрузка залов и посещаемость'], journal: ['Журнал', 'Кто и что сделал в системе'], system: ['Дизайн-система', 'Токены и компоненты интерфейса'],
 };
 
@@ -268,7 +270,7 @@ const REQ_ST = {
   done: ['Выполнена · ждёт подтверждения', 'success', 'check'], closed: ['Закрыта', 'muted', 'checkc'], rejected: ['Отклонена', 'muted', 'ban'],
 };
 const reqBadge = s => { const [l, c, i] = REQ_ST[s] || [s, '', 'info']; return `<span class="badge ${c}">${ic(i)}${l}</span>`; };
-const roomStatus = r => r.status === 'repair' ? `<span class="badge warning">${ic('wrench')}На ремонте</span>` : `<span class="badge success dot">Работает</span>`;
+const roomStatus = r => r.issue ? avBadge(r.issue.avail) : r.status === 'repair' ? avBadge('repair') : avBadge('ok');
 function dueText(r) {
   if (!r.due || ['closed', 'rejected', 'done'].includes(r.status)) return '';
   const h = Math.round((new Date(r.due) - new Date(S.now || r.created)) / 36e5);
@@ -320,16 +322,23 @@ function shell() {
         <img src="brand/favicon-color.svg" alt="" class="m-logo">
         <div class="grow"><h1 id="t-title"></h1></div>
         <span class="datepill">Данные на ${fmtD(S.meta?.today)}</span>
+        <button class="bell" data-bell aria-label="Уведомления" title="Уведомления">${ic('bell')}<span class="bell-n"></span></button>
         <div class="me"><button class="avatar-btn" data-me aria-haspopup="menu" aria-expanded="false" title="${esc(u.name === u.role_name ? u.name : u.name + ', ' + u.role_name)}">${esc(initials)}</button>
           <div class="me-menu" role="menu" hidden><b>${esc(u.name)}</b><span>${u.name === u.role_name ? '' : esc(u.role_name)}${u.camp && !['commandant', 'manager'].includes(u.role) ? ' · ' + esc(campShort(u.camp)) : ''}</span>
           <a href="#/system" role="menuitem">${ic('palette', 'sm')}Дизайн-система</a><button data-logout role="menuitem">${ic('logout', 'sm')}Выйти</button></div></div>
       </header>
       <main class="content" id="content" tabindex="-1"></main>
+      <div class="dither" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
     </div>
     <nav class="tabbar" aria-label="Разделы">${nav.map(([p, l, i]) => `<a href="#/${p}" data-nav="${p}">${ic(i)}<span>${l}</span></a>`).join('')}</nav>
   </div>`;
   $('#root').onclick = null;   // снимаем обработчик экрана входа
   $$('[data-logout]').forEach(b => b.onclick = () => logout());
+  $('[data-bell]').onclick = () => openNotices();
+  S.noticeMax = null;
+  pollNotices(true);
+  clearInterval(S.noticeTimer);
+  S.noticeTimer = setInterval(() => { if (document.visibilityState === 'visible' && S.online) pollNotices(); }, 30000);
   const meBtn = $('[data-me]'), menu = $('.me-menu');
   meBtn.onclick = e => { e.stopPropagation(); const open = menu.hidden; menu.hidden = !open; meBtn.setAttribute('aria-expanded', String(open)); };
   document.addEventListener('click', e => { if (!e.target.closest('.me')) { menu.hidden = true; meBtn.setAttribute('aria-expanded', 'false'); } });
@@ -360,7 +369,7 @@ async function route() {
   if (S.lastPage !== p) { window.scrollTo(0, 0); S.lastPage = p; }
   const v = ++S.view;
   if (!p) { el.innerHTML = state('denied', 'Раздел недоступен', `Роль «${esc(S.user.role_name)}» не имеет доступа к этому разделу.`, `<a class="btn primary" href="#/${allowed[0]}">Перейти в «${nav[0][1]}»</a>`); return; }
-  const pages = { home: pHome, overview: pOverview, rooms: pRooms, allocation: pAllocation, requests: pRequests, sport: S.user.role === 'instructor' ? pInstructor : pSport, stats: pStats, journal: pJournal };
+  const pages = { home: pHome, overview: pOverview, rooms: pRooms, allocation: pAllocation, requests: pRequests, repairs: pRepairs, sport: S.user.role === 'instructor' ? pInstructor : pSport, stats: pStats, journal: pJournal };
   try {
     await pages[p](el, q, v);
   } catch (e) {
@@ -469,6 +478,18 @@ function contourSvg() {
   return `<svg class="contour" viewBox="0 0 640 440" aria-hidden="true">${paths.join('')}<g fill="#FF760D"><rect x="326" y="118" width="12" height="2"/><rect x="331" y="113" width="2" height="12"/></g></svg>`;
 }
 
+function repairsPanel(rp, camp) {
+  const c = rp.camps[camp] || {};
+  const q = encodeURIComponent(camp);
+  const stat = (n, l, f, cls = '') => `<a class="rp-s ${n ? cls : 'zero'}" href="#/repairs?f=${f}&camp=${q}"><b class="num">${n}</b><span>${l}</span></a>`;
+  const recent = rp.recent.filter(e => e.camp === camp).slice(0, 3);
+  return `<div class="ovo-panel-h"><h2>Ремонты и неполадки</h2><a class="btn sm ghost" href="#/repairs?camp=${q}">Все ремонты${ic('arrow', 'sm')}</a></div>
+    <div class="rp-stats">${stat(c.repair + c.closed, 'на ремонте и недоступно', 'blocked', 'rep')}${stat(c.critical, 'критичных', 'critical', 'bad')}${stat(c.finished, 'ждут подтверждения', 'finished', 'rep')}${stat(c.overdue, 'срок прошёл', 'overdue', 'bad')}</div>
+    ${c.unavailable?.length ? `<div class="rp-list">${c.unavailable.slice(0, 4).map(u => `<a class="rp-i" href="#/repairs?f=blocked&camp=${q}">${avBadge(u.avail)}<b>${esc(u.name || u.id)}</b><span class="muted">${esc(u.title)}</span><span class="rp-eta">${u.avail === 'finished' ? 'ждёт подтверждения' : etaText(u.eta)}</span></a>`).join('')}</div>`
+      : `<p class="muted small rp-none">${ic('checkc', 'sm')} Все помещения и спортобъекты доступны</p>`}
+    ${recent.length ? `<div class="rp-recent"><span class="caps muted">Последние обновления</span>${recent.map(e => `<div><span class="num muted">${fmtDT(e.ts)}</span><span><b>${esc(e.obj_name || '')}</b>: ${esc(e.text)}</span></div>`).join('')}</div>` : ''}`;
+}
+
 async function pOverview(el, q, v) {
   el.innerHTML = `<div class="ovo-hero ovo-skel">${skel(28, '320px', 999)}<div style="height:48px"></div>${skel(84, '220px', 12)}<div style="height:40px"></div>${skel(8, '100%', 4)}</div>`;
   const d = await api('overview');
@@ -504,6 +525,8 @@ async function pOverview(el, q, v) {
       <span class="ovo-ic">${ic(a.icon)}</span><span class="ovo-at"><b>${a.title}</b><span>${a.short || a.text}</span></span>${a.go ? `<span class="ovo-go">${a.btn || 'Открыть'}${ic('arrow', 'sm')}</span>` : ''}</${a.go ? 'a' : 'div'}>`).join('')}</div>
   </section>
 
+  <section class="ovo-panel rp" id="ovo-rep" aria-label="Ремонты и неполадки"></section>
+
   <section class="ovo-strip">
     <a class="ovo-tile" href="#/requests"><span class="caps">Заявки</span><b class="num ${d.requests.critical ? 'bad' : ''}">${d.requests.open}</b><span>${d.requests.open ? `открыто · критических ${d.requests.critical} · просрочено ${d.requests.overdue}` : 'открытых заявок нет'}</span></a>
     <a class="ovo-tile" href="#/stats"><span class="caps">Спорт</span><b class="num">${pct(sportBooked, sportCap)}<small>%</small></b><span>мест занято на неделе${upcoming.length ? ` · ближайшее в ${upcoming[0].start}` : ''}</span></a>
@@ -531,6 +554,7 @@ async function pOverview(el, q, v) {
       <div class="${c.repair_rooms.length ? 'rep' : ''}"><b class="num">${c.repair_rooms.length}</b><span>${c.repair_rooms.length ? `<span class="pill">Ремонт: ${c.repair_rooms.map(r => esc(roomLabel(r))).join(', ')}</span>` : 'Ремонт'}</span><em>${c.repair_rooms.length ? 'исключены из расселения' : 'комнат на ремонте нет'}</em></div>`;
     $$('#ovo-stats [data-to]').forEach((b, k) => tween(b, first ? 0 : [prev.occupied, prev.free, prev.unassigned][k], +b.dataset.to, first ? 900 : 500));
     drawTopo($('#topo'), c.altitude === 2700 ? 14 : 10, c.altitude);
+    $('#ovo-rep').innerHTML = repairsPanel(d.repairs, c.camp);
     prev = { pct: p, occupied: c.occupied, free: c.free, unassigned: c.unassigned };
   };
   show(st.camp, true);
@@ -551,7 +575,7 @@ async function pOverview(el, q, v) {
   };
   S.timers.push(setInterval(async () => {
     if (drawerEl || !alive(v) || document.visibilityState !== 'visible') return;
-    try { const nd = await api('overview', { retries: 0 }); if (JSON.stringify(nd.camps) !== JSON.stringify(d.camps) || nd.requests.open !== d.requests.open || nd.violations.length !== d.violations.length) route(); } catch { /* индикатор связи покажет */ }
+    try { const nd = await api('overview', { retries: 0 }); if (JSON.stringify(nd.camps) !== JSON.stringify(d.camps) || nd.requests.open !== d.requests.open || nd.violations.length !== d.violations.length || JSON.stringify(nd.repairs) !== JSON.stringify(d.repairs)) route(); } catch { /* индикатор связи покажет */ }
   }, 30000));
 }
 
@@ -660,7 +684,7 @@ async function pRooms(el, q, v) {
   if (!alive(v)) return;
   const rooms = data.rooms;
   const canEdit = S.user.role === 'commandant';
-  const FILTERS = { all: 'Все комнаты', free: 'Есть свободные места', full: 'Заполненные', repair: 'На ремонте', violation: 'Живут в ремонте' };
+  const FILTERS = { all: 'Все комнаты', free: 'Есть свободные места', full: 'Заполненные', repair: 'Ремонт и недоступные', attention: 'Требуют внимания', violation: 'Живут в ремонте' };
   const bstat = rs => {
     const work = rs.filter(r => r.status === 'work');
     return { beds: work.reduce((n, r) => n + r.beds, 0), occ: rs.reduce((n, r) => n + r.occupied, 0), free: work.reduce((n, r) => n + r.free, 0), repair: rs.filter(r => r.status === 'repair').length };
@@ -671,7 +695,7 @@ async function pRooms(el, q, v) {
       || r.bed_list.some(b => b.occupant && ((b.occupant.fio || '').toLowerCase().includes(ql) || String(b.occupant.tab).startsWith(ql)));
     const pass = r => (!st.women || r.women) && (st.shift === 'all' || (st.shift === 'none' ? !r.shift : r.shift === st.shift))
       && (st.filter === 'all' || (st.filter === 'free' && r.status === 'work' && r.free > 0) || (st.filter === 'full' && r.free === 0 && r.status === 'work')
-        || (st.filter === 'repair' && r.status === 'repair') || (st.filter === 'violation' && r.violation));
+        || (st.filter === 'repair' && r.status === 'repair') || (st.filter === 'attention' && r.issue?.avail === 'attention') || (st.filter === 'violation' && r.violation));
     const campRooms = rooms.filter(r => r.camp === st.camp);
     const blds = [...new Set(campRooms.map(r => r.building))];
     if (!blds.includes(st.bld)) st.bld = blds[0];
@@ -744,7 +768,7 @@ function planView(rooms, hit) {
     const cols = Math.max(8, maxN <= 13 ? maxN : Math.ceil(maxN / Math.ceil(maxN / 13)));
     return `<section class="bld">
       <div class="bld-h"><div class="grow"><h3>${esc(bldName(b))}</h3><span class="muted small">Корпус ${b} · ${esc(campName(x.camp))} · ${plural(all.length, ['комната', 'комнаты', 'комнат'])}</span></div>
-        <span class="legend-bar"><span><i class="bed occ"></i>занято</span><span><i class="bed"></i>свободно</span><span title="Сегодня свободна, закреплена за сменщиком"><i class="bed reserved"></i>за сменщиком</span>${b === 'П4' ? '<span><i class="bed guest"></i>гость</span>' : ''}<span><i class="lg-sw full"></i>мест нет</span></span></div>
+        <span class="legend-bar"><span><i class="bed occ"></i>занято</span><span><i class="bed"></i>свободно</span><span title="Сегодня свободна, закреплена за сменщиком"><i class="bed reserved"></i>за сменщиком</span>${b === 'П4' ? '<span><i class="bed guest"></i>гость</span>' : ''}<span><i class="lg-sw full"></i>мест нет</span><span><i class="lg-sw rep"></i>ремонт</span></span></div>
       ${Object.entries(x.floors).sort((a, b) => b[0] - a[0]).map(([f, rs]) => `<div class="floor"><div class="floor-l"><b>${f}</b><span>этаж</span>${rs[0].women ? '<span class="women" title="Женский этаж">Ж</span>' : ''}</div>
         <div class="tiles" style="--cols:${cols}">${rs.map(r => tile(r, hit)).join('')}</div></div>`).join('')}
     </section>`;
@@ -753,11 +777,12 @@ function planView(rooms, hit) {
 function tile(r, hit) {
   // Свободные места важнее занятых: комната без мест уходит в фон, красный только для нарушения
   const full = r.status === 'work' && r.free === 0;
-  const cls = ['tile', full ? 'full' : '', r.status === 'repair' ? 'repair' : '', r.violation ? 'violation' : '', hit && !hit.has(r.id) ? 'dim' : ''].join(' ');
-  const stt = r.status === "repair" ? "на ремонте" : full ? "мест нет" : `свободно ${r.free}`;
-  const tip = `Комната ${roomNo(r.id)} · ${stt}${r.shift ? ' · ' + r.shift.toLowerCase() + ' смена' : ''}`;
+  const av = r.issue?.avail || (r.status === 'repair' ? 'repair' : 'ok');
+  const cls = ['tile', full ? 'full' : '', r.status === 'repair' ? 'repair' : '', av === 'closed' ? 'closed' : '', av === 'attention' ? 'attn' : '', r.violation ? 'violation' : '', hit && !hit.has(r.id) ? 'dim' : ''].join(' ');
+  const stt = av !== 'ok' ? `${AV[av][0].toLowerCase()}${r.issue ? ': ' + r.issue.title : ''}${blocking(av) && av !== 'finished' ? ', ' + etaText(r.issue?.eta).toLowerCase() : ''}` : full ? "мест нет" : `свободно ${r.free}`;
+  const tip = `Комната ${roomNo(r.id)} · ${stt}${r.shift && av === 'ok' ? ' · ' + r.shift.toLowerCase() + ' смена' : ''}`;
   return `<button class="${cls}" data-room="${r.id}" title="${esc(tip)}" aria-label="${esc(tip)}">
-    <span class="n">${roomNo(r.id)}</span>${r.status === 'repair' ? `<span class="tw">${ic('wrench', 'sm')}</span>` : ''}
+    <span class="n">${roomNo(r.id)}</span>${av !== 'ok' ? `<span class="tw">${ic(AV[av][1], 'sm')}</span>` : ''}
     ${bedsHtml(r)}${r.requests.open ? `<span class="req ${r.requests.critical ? 'crit' : ''}">${r.requests.open}</span>` : ''}</button>`;
 }
 function listView(rooms) {
@@ -773,17 +798,18 @@ function listView(rooms) {
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('tr[tabindex]')) e.target.click(); });
 
 async function openRoom(r, ctx) {
-  const reqs = await api('requests?room=' + encodeURIComponent(r.id)).catch(() => []);
+  const [reqs, issues] = await Promise.all([api('requests?room=' + encodeURIComponent(r.id)).catch(() => []), api('issues?room=' + encodeURIComponent(r.id)).catch(() => [])]);
+  const role = S.user.role, finished = issues.filter(i => i.state === 'finished'), hasBlock = issues.some(i => blocking(i.avail));
   const openReqs = reqs.filter(x => !['closed', 'rejected'].includes(x.status));
   const html = `${drawerHead(`Комната ${esc(roomNo(r.id))}`, `${esc(bldName(r.building))} · корпус ${r.building}, ${r.floor} этаж${r.women ? ', женский' : ''} · ${esc(campName(r.camp))}`, roomStatus(r) + (r.status === 'work' ? shiftChip(r.shift) : ''))}
     <div class="drawer-b">
       ${r.violation ? `<div class="banner danger">${ic('alert')}<div>Комната на ремонте, но в ней живут. Переселите жильцов.</div></div>` : ''}
-      ${r.status === 'repair' && r.status_note ? `<div class="banner warning">${ic('wrench')}<div>${esc(r.status_note)}</div></div>` : ''}
+      ${techBlock(issues)}
       <section><div class="caps muted" style="margin-bottom:8px">Койко-места${ctx.date !== S.meta.today ? ` на ${fmtD(ctx.date)}` : ''}</div>
       <div class="list">${r.bed_list.map(b => {
     const o = b.occupant;
     return `<div class="li" style="align-items:flex-start">${bedsHtml({ ...r, bed_list: [b] })}<div class="grow">
-        <div class="row wrap"><b style="font-weight:500">Кровать ${b.id.split('-').pop()}</b><span class="muted small num">${b.id}</span>${o ? (o.kind === 'guest' ? '<span class="badge outline">Гость</span>' : shiftChip(o.shift)) + (o.is_new ? '<span class="badge yellow">Новый</span>' : '') : `<span class="badge ${b.assigned.length ? 'outline' : 'success dot'}">${b.assigned.length ? 'Сегодня свободна' : 'Свободна'}</span>`}</div>
+        <div class="row wrap"><b style="font-weight:500">Кровать ${b.id.split('-').pop()}</b><span class="muted small num">${b.id}</span>${o ? (o.kind === 'guest' ? '<span class="badge outline">Гость</span>' : shiftChip(o.shift)) + (o.is_new ? '<span class="badge yellow">Новый</span>' : '') : r.status === 'repair' ? '<span class="badge outline">Закрыта на ремонт</span>' : `<span class="badge ${b.assigned.length ? 'outline' : 'success dot'}">${b.assigned.length ? 'Сегодня свободна' : 'Свободна'}</span>`}</div>
         ${o ? `<div style="margin-top:6px">${esc(o.fio)} <span class="muted small">№ ${esc(o.tab)}</span></div><div class="muted small">${o.kind === 'guest' ? esc(o.org || '') : esc([o.dept, o.position].filter(Boolean).join(' · '))} · ${fmtDs(o.start)}–${fmtDs(o.end)}</div>` : ''}
         ${b.assigned.length ? `<div class="muted small" style="margin-top:4px">Сменщики: ${b.assigned.map(a => `№ ${esc(a.tab)} ${esc(short(a.fio || ''))}${a.grp ? ` (${esc(a.grp)})` : ''}`).join(' · ')}</div>` : ''}
         ${b.next ? `<div class="muted small">Заезд ${fmtDs(b.next.start)}: ${esc(short(b.next.fio))}</div>` : ''}
@@ -792,14 +818,18 @@ async function openRoom(r, ctx) {
       <section><div class="row" style="margin-bottom:8px"><span class="caps muted">Заявки</span><span class="spacer"></span>${['commandant', 'master'].includes(S.user.role) ? `<button class="btn sm ghost" data-newreq>${ic('plus', 'sm')}Создать</button>` : ''}</div>
         ${openReqs.length ? `<div class="list">${openReqs.map(x => `<div class="li"><div class="grow"><div class="t small">${esc(x.title)}</div><div class="row wrap small muted">${prioChip(x.priority)}${esc(x.category)}</div></div>${reqBadge(x.status)}</div>`).join('')}</div>` : '<p class="muted small">Нет открытых заявок</p>'}</section>
     </div>
-    ${ctx.canEdit ? `<div class="drawer-f">${r.status === 'work' ? `<button class="btn danger-outline" data-status="repair">${ic('wrench')}Закрыть на ремонт</button>` : `<button class="btn primary" data-status="work">${ic('check')}Вернуть в работу</button>`}</div>` : ''}`;
+    ${['commandant', 'master'].includes(role) ? `<div class="drawer-f">
+      ${role === 'master' || !hasBlock ? `<button class="btn ${role === 'master' ? 'primary' : 'danger-outline'}" data-issue-new>${ic('wrench')}${role === 'master' ? 'Отметить неисправность' : 'Закрыть на ремонт'}</button>` : ''}
+      ${role === 'commandant' && hasBlock ? `<button class="btn outline" data-issue-new>${ic('plus')}Ещё неисправность</button>` : ''}
+      ${role === 'commandant' && finished.length ? `<button class="btn primary" data-issue="${finished[0].id}">${ic('checkc')}Проверить и подтвердить</button>` : ''}</div>` : ''}`;
   openDrawer(html, {
     onClick: async e => {
       const m = e.target.closest('[data-move]');
       if (m) return moveFlow(+m.dataset.move, r, ctx);
       if (e.target.closest('[data-newreq]')) { closeDrawer(); return newRequestDrawer({ room: r.id }); }
-      const s = e.target.closest('[data-status]');
-      if (s) return roomStatusFlow(r, s.dataset.status, ctx);
+      const iss = e.target.closest('[data-issue]');
+      if (iss) return openIssue(+iss.dataset.issue, ctx.reload);
+      if (e.target.closest('[data-issue-new]')) return issueForm({ kind: 'room', obj: r.id, impact: role === 'commandant' ? 'repair' : 'attention', reload: ctx.reload });
     },
   });
 }
@@ -1361,6 +1391,8 @@ async function openRequest(id, reload) {
       ${r.overdue ? `<div class="banner danger">${ic('clock')}<div><b>Срок истёк ${fmtDT(r.due)}.</b> Ответственный: ${r.assignee_name ? esc(r.assignee_name) : 'не назначен'}.</div></div>` : ''}
       <dl class="dl"><dt>Приоритет</dt><dd>${prioChip(r.priority)}</dd><dt>Срок</dt><dd class="num">${fmtDT(r.due)}</dd><dt>Автор</dt><dd>${esc(r.author_name)} <span class="muted small">(${esc(S.meta.roles[r.author_role] || r.author_role)})</span></dd>
         <dt>Исполнитель</dt><dd>${r.assignee_name ? esc(r.assignee_name) + ` <span class="muted small">№ ${esc(r.assignee_tab)}</span>` : '<span style="color:#B34E00">Не назначен</span>'}</dd>${r.descr ? `<dt>Описание</dt><dd>${esc(r.descr)}</dd>` : ''}</dl>
+      ${r.room_state || r.issues?.length ? techBlock(r.issues?.length ? r.issues : [], { title: 'Состояние комнаты' }) : ''}
+      ${['master', 'commandant'].includes(role) && !['closed', 'rejected'].includes(r.status) && !r.issues?.some(x => x.avail) ? `<button class="btn outline sm" data-a="issue">${ic('barrier', 'sm')}Отметить состояние комнаты</button>` : ''}
       ${acts.includes('assign') ? `<div class="field assign"><label for="as">${r.assignee_name ? 'Переназначить мастера' : 'Назначить мастера'}</label><div class="row"><select class="select" id="as">${roomMasters.map(m => `<option value="${esc(m.tab)}" ${m.tab === r.assignee_tab ? 'selected' : ''}>${esc(m.fio)} · ${esc(m.position)} · ${m.shift === 'Дневная' ? 'день' : 'ночь'}</option>`).join('')}</select><button class="btn dark" data-a="assign">Назначить</button></div></div>` : ''}
       <section><div class="caps muted" style="margin-bottom:12px">История</div><div class="timeline">${r.events.map(e => `<div class="tl ${e.kind}"><div>${esc(e.text)}</div><div class="m">${fmtDT(e.ts)} · ${esc(e.actor)}</div></div>`).join('')}</div></section>
       <div class="field"><label for="cm">Комментарий</label><textarea class="textarea" id="cm" rows="2"></textarea><div><button class="btn sm outline" data-a="comment">Отправить</button></div></div>
@@ -1371,9 +1403,12 @@ async function openRequest(id, reload) {
       ${acts.includes('done') ? `<button class="btn primary" data-a="done">${ic('check')}Выполнено</button>` : ''}${acts.includes('confirm') ? `<button class="btn primary" data-a="confirm">${ic('checkc')}Подтвердить выполнение</button>` : ''}</div>` : ''}`);
   drawerEl.onclick = async e => {
     if (e.target.closest('[data-close]')) return closeDrawer();
+    const ti = e.target.closest('[data-issue]');
+    if (ti) return openIssue(+ti.dataset.issue, reload);
     const b = e.target.closest('[data-a]');
     if (!b) return;
     const a = b.dataset.a;
+    if (a === 'issue') return issueForm({ kind: 'room', obj: r.room, request_id: r.id, title: r.title, impact: r.priority === 'critical' ? 'closed' : 'repair', reload: () => openRequest(id, reload) });
     if (a === 'comment') {
       const text = $('#cm').value.trim();
       if (!text) { $('#cm').focus(); return; }
@@ -1434,8 +1469,10 @@ async function pHome(el, q, v) {
       <div class="card" style="margin-top:16px"><dl class="dl"><dt>Сотрудник</dt><dd>${esc(e.fio)} · № ${esc(e.tab)}</dd><dt>Подразделение</dt><dd>${esc(e.dept || '')}</dd><dt>Смена</dt><dd>${shiftChip(e.shift)}</dd><dt>Лагерь</dt><dd>${esc(campName(e.camp))}, ${esc(campSub(e.camp))}</dd></dl></div>`;
     return;
   }
+  const myIss = (st.room_issues || []).filter(i => i.avail);
+  const myBanner = myIss.length ? `<div class="banner ${blocking(myIss[0].avail) ? (myIss[0].avail === 'closed' ? 'danger' : 'repair') : 'warning'} home-iss" style="margin-bottom:16px">${ic(AV[myIss[0].avail][1])}<div><b>В вашей комнате: ${AV[myIss[0].avail][0].toLowerCase()}.</b> ${myIss.map(i => esc(i.title)).join('; ')}. ${blocking(myIss[0].avail) && myIss[0].avail !== 'finished' ? etaText(myIss[0].eta, 'Ожидаемое завершение ') + '.' : AV_HINT[myIss[0].avail] + '.'} <a href="#/repairs">Подробнее</a></div></div>` : '';
   const total = daysBetween(st.start, st.end), passed = Math.max(0, Math.min(total, daysBetween(st.start, S.meta.today) + 1));
-  el.innerHTML = `<div class="grid" style="grid-template-columns:minmax(0,3fr) minmax(0,2fr)" id="h-grid">
+  el.innerHTML = `${myBanner}<div class="grid" style="grid-template-columns:minmax(0,3fr) minmax(0,2fr)" id="h-grid">
     <section class="hero-room" id="hero">
       <svg class="topo" id="h-topo" aria-hidden="true"></svg>
       <div class="hr-cap caps">${esc(campName(st.camp))} · ${esc(campSub(st.camp))}</div>
@@ -1534,7 +1571,7 @@ async function pSport(el, q, v) {
         const r = await api('sport/book', { method: 'POST', body: { session_id: sid }, retries: 1 });
         toast('success', r.already ? 'Вы уже записаны' : 'Вы записаны', `${esc(s.facility)}, ${wd(s.date)} ${fmtDs(s.date)} в ${s.start}`);
       } catch (err) {
-        toast(err.code === 'FULL' ? 'warning' : 'error', err.code === 'FULL' ? 'Мест больше нет' : 'Запись не выполнена', err.message, 6000);
+        toast(['FULL', 'FACILITY_CLOSED'].includes(err.code) ? 'warning' : 'error', err.code === 'FULL' ? 'Мест больше нет' : err.code === 'FACILITY_CLOSED' ? 'Зал закрыт' : 'Запись не выполнена', err.message, 6000);
       }
       await refresh(false);
       const card = $(`[data-sid="${sid}"]`); card?.classList.add('just');
@@ -1550,15 +1587,18 @@ async function pSport(el, q, v) {
 }
 function slot(s, e, flash) {
   const low = s.free > 0 && s.free <= 3;
+  const fs = s.facility_state, shut = fs && fs.blocking;
   let btn;
-  if (s.mine) btn = s.past ? `<span class="slot-note">${ic('check', 'sm')}Были записаны</span>` : `<button class="btn quiet" data-cancel="${s.id}">Отменить</button>`;
+  if (shut && !s.past) btn = `<span class="slot-note shut">${ic(AV[fs.avail][1], 'sm')}${fs.avail === 'finished' ? 'Скоро откроется' : 'Зал закрыт'}</span>`;
+  else if (s.mine) btn = s.past ? `<span class="slot-note">${ic('check', 'sm')}Были записаны</span>` : `<button class="btn quiet" data-cancel="${s.id}">Отменить</button>`;
   else if (s.past) btn = '<span class="slot-note">Прошло</span>';
   else if (s.free <= 0) btn = '<span class="slot-note">Мест нет</span>';
   else if (!s.on_site) btn = '<span class="slot-note">Не на вахте</span>';
   else btn =  `<button class="btn primary" data-book="${s.id}" aria-label="Записаться: ${esc(s.facility)}, ${s.start}">Записаться</button>`;
-  return `<div class="slot ${s.mine ? 'mine' : ''} ${s.free <= 0 && !s.mine ? 'full' : ''} ${s.past ? 'past' : ''} ${flash ? 'just' : ''}" data-sid="${s.id}">
+  return `<div class="slot ${shut ? 'shut' : ''} ${s.mine ? 'mine' : ''} ${s.free <= 0 && !s.mine ? 'full' : ''} ${s.past ? 'past' : ''} ${flash ? 'just' : ''}" data-sid="${s.id}">
     <div class="time num">${s.start}<small>до ${s.end}</small></div>
     <div class="what"><b>${esc(s.facility)}${s.mine ? `<span class="mine-tag">${ic('check', 'sm')}Вы записаны</span>` : ''}</b><span class="muted small">${esc(s.type)} · ${esc(short(s.instructor))}</span>
+      ${fs ? `<span class="slot-av">${avBadge(fs.avail)}<span>${esc(fs.title)}${shut && fs.avail !== 'finished' ? ` · ${etaText(fs.eta).toLowerCase()}` : ''}</span></span>` : ''}
       ${s.shift_conflict && !s.past ? `<span class="warn">Совпадает со сменой</span>` : ''}</div>
     <div class="cap"><div class="meter"><i class="${s.free <= 0 ? 'g' : low ? 'o2' : 'n'}" style="width:${pct(s.booked, s.capacity)}%"></i></div>
       <span class="num">${s.free <= 0 ? '<b>Мест нет</b>' : low ? `<b class="t-warn">Осталось ${s.free}</b>` : `Свободно ${s.free}`} из ${s.capacity}</span></div>
@@ -1675,7 +1715,7 @@ async function pJournal(el, q, v) {
       ${list.map(r => `<tr class="${r.action === 'Отказ в доступе' ? 'row-danger' : ''}"><td class="num small nowrap muted" data-label="Время">${when(r.ts)}</td>
         <td class="st-main"><b class="jactor">${esc(r.actor)}</b></td>
         <td data-label="Действие">${r.action === 'Отказ в доступе' ? `<span class="badge danger">${esc(r.action)}</span>` : `<span class="jact">${esc(r.action)}</span>`}</td>
-        <td class="small st-wide">${esc(jdetails(r.details))}</td><td class="hash st-hide" title="${esc(r.hash || '')}">${esc((r.hash || '').slice(0, 10) || '—')}</td></tr>`).join('')}</tbody></table></div>
+        <td class="small st-wide">${esc(jdetails(r.details))}</td><td class="hash st-hide" title="${esc(r.hash || '')}">${esc((r.hash || '').slice(0, 10) || 'нет')}</td></tr>`).join('')}</tbody></table></div>
       <p class="muted tiny" style="margin-top:10px">Показаны последние ${rows.length} записей${list.length !== rows.length ? `, по фильтру ${list.length}` : ''}. Восстановление из копии выполняет администратор сервера.</p>`
       : `<div class="card">${state('search', 'Нет событий по фильтру', '', '<button class="btn outline" data-jreset>Сбросить фильтр</button>')}</div>`;
   };
@@ -1797,4 +1837,250 @@ function pSystem() {
 }
 
 // ───────────────────────── старт ─────────────────────────
+// ───────────────────────── Ремонты и неполадки ─────────────────────────
+// Состояние объекта отделено от заявки: заявка про работу мастера, состояние про то, можно ли пользоваться.
+const AV = {
+  ok: ['Доступно', 'checkc'], attention: ['Требует внимания', 'info'], repair: ['Идёт ремонт', 'wrench'],
+  closed: ['Недоступно', 'ban'], finished: ['Ремонт завершён', 'clock'],
+};
+const AV_HINT = {
+  attention: 'Пользоваться можно, неисправность устраняют', repair: 'Идут работы, заселение и запись закрыты',
+  closed: 'Пользоваться запрещено', finished: 'Откроется после подтверждения коменданта', ok: 'Можно пользоваться',
+};
+const avBadge = (code, lg) => { const [l, i] = AV[code] || AV.ok; return `<span class="av ${code}${lg ? ' lg' : ''}">${ic(i, 'sm')}${l}</span>`; };
+const etaText = (eta, pre = 'до ') => eta ? `${pre}${fmtDL(eta)}` : 'Срок завершения не определён';
+const blocking = code => ['repair', 'closed', 'finished'].includes(code);
+const ISS_EV = { created: 'created', start: 'start', finish: 'done', resolved: 'confirm', cancel: 'reject', resume: 'reopen', comment: 'comment' };
+
+function issueCard(i) {
+  const overdue = i.overdue ? `<span class="t-bad">${ic('clock', 'sm')} срок прошёл ${fmtDL(i.eta)}</span>` : '';
+  return `<button class="iss-card ${i.avail || 'gone'}${i.critical && i.avail ? ' crit' : ''}" data-issue="${i.id}">
+    <div class="row wrap">${i.avail ? avBadge(i.avail) : `<span class="badge outline">${i.state === 'cancelled' ? 'Отменён' : 'Устранено'}</span>`}${i.critical && i.avail ? '<span class="crit-tag">Критично</span>' : ''}<span class="spacer"></span><span class="muted small">${esc(campShort(i.camp))}</span></div>
+    <div class="iss-obj">${ic(i.obj_kind === 'room' ? 'door' : 'dumbbell', 'sm')}<span>${esc(i.obj_name || i.obj_id)}</span></div>
+    <h3>${esc(i.title)}</h3>
+    <div class="meta">${i.avail && i.avail !== 'attention' && i.state !== 'finished' ? `<span class="${i.eta ? '' : 'muted'}">${ic('cal', 'sm')} ${etaText(i.eta)}</span>` : ''}${overdue}
+      ${i.owner_name ? `<span>${ic('user', 'sm')} ${esc(short(i.owner_name))}</span>` : ''}${i.request_id ? `<span>Заявка #${i.request_id}</span>` : ''}<span class="muted">обновлено ${fmtDT(i.updated)}</span></div>
+  </button>`;
+}
+
+async function pRepairs(el, q, v) {
+  const role = S.user.role, staff = ['commandant', 'manager', 'master'].includes(role), canWrite = ['commandant', 'master'].includes(role);
+  const st = S.cache.rep || (S.cache.rep = { f: 'active', camp: '' });
+  if (q.f) st.f = q.f;
+  if (q.camp !== undefined && [CAMP_P, CAMP_L, ''].includes(q.camp)) st.camp = q.camp;
+  el.innerHTML = skelPage();
+  const [active, closed] = await Promise.all([api('issues'), st.f === 'closed' ? api('issues?scope=closed') : Promise.resolve(null)]);
+  if (!alive(v)) return;
+  const F = {
+    active: ['Все активные', i => true], blocked: ['Недоступно', i => blocking(i.avail)], attention: ['Требует внимания', i => i.avail === 'attention'],
+    finished: ['Ждут подтверждения', i => i.state === 'finished'], critical: ['Критичные', i => i.critical], overdue: ['Срок прошёл', i => i.overdue],
+  };
+  const draw = () => {
+    const base = active.filter(i => !st.camp || i.camp === st.camp);
+    const list = st.f === 'closed' ? (closed || []).filter(i => !st.camp || i.camp === st.camp) : base.filter(F[st.f][1]);
+    const camp = !staff ? (active[0]?.camp || S.user.camp) : null;
+    el.innerHTML = `
+      ${!staff ? `<p class="muted small" style="margin:-4px 0 16px">${camp ? esc(campName(camp)) + '. ' : ''}Помещения и объекты, где сейчас идут работы или есть ограничения.</p>` : ''}
+      <div class="toolbar"><div class="chips">${Object.entries(F).map(([k, [l, fn]]) => { const n = base.filter(fn).length; if (!n && !['active', st.f].includes(k)) return ''; return `<button class="chip" data-f="${k}" aria-pressed="${st.f === k}">${l}<span class="cnt">${n}</span></button>`; }).join('')}
+        ${staff ? `<button class="chip" data-f="closed" aria-pressed="${st.f === 'closed'}">Завершённые</button>` : ''}</div>
+        <span class="spacer"></span>${canWrite ? `<button class="btn primary" data-new>${ic('plus')}Отметить неисправность</button>` : ''}</div>
+      ${staff ? `<div class="toolbar"><div class="seg">${[['', 'Оба лагеря'], [CAMP_P, campShort(CAMP_P)], [CAMP_L, campShort(CAMP_L)]].map(([c, l]) => `<button data-camp="${c}" aria-pressed="${st.camp === c}">${l}</button>`).join('')}</div></div>` : ''}
+      ${list.length ? `<div class="grid g2 iss-grid">${list.map(issueCard).join('')}</div>`
+        : `<div class="card">${st.f === 'active' ? state('success', 'Ремонтов нет', 'Все помещения и объекты доступны.') : state('search', 'Нет записей по фильтру')}</div>`}`;
+  };
+  draw();
+  el.onclick = async e => {
+    const t = e.target.closest('button');
+    if (!t) return;
+    if (t.dataset.f) { const need = t.dataset.f === 'closed' && !closed; st.f = t.dataset.f; return need ? pRepairs(el, {}, v) : draw(); }
+    if (t.dataset.camp !== undefined) { st.camp = t.dataset.camp; return draw(); }
+    if (t.dataset.issue) return openIssue(+t.dataset.issue, () => pRepairs(el, {}, v));
+    if (t.hasAttribute('data-new')) return issueForm({ reload: () => pRepairs(el, {}, v) });
+  };
+}
+
+function techBlock(issues, { title = 'Техническое состояние' } = {}) {
+  const act = issues.filter(i => i.avail);
+  return `<section class="tech"><div class="caps muted" style="margin-bottom:8px">${title}</div>
+    ${!act.length ? `<div class="tech-ok">${ic('checkc', 'sm')}<span><b>Доступно.</b> Неисправностей не отмечено</span></div>`
+      : act.map(i => `<button class="tech-i ${i.avail}" data-issue="${i.id}">
+        <div class="row wrap">${avBadge(i.avail, true)}${i.critical ? '<span class="crit-tag">Критично</span>' : ''}<span class="spacer"></span><span class="tech-more">Подробнее${ic('chevron', 'sm')}</span></div>
+        <b class="tech-t">${esc(i.title)}</b><span class="tech-h">${AV_HINT[i.avail]}</span>
+        <dl class="dl tech-dl"><dt>Начало ремонта</dt><dd>${i.started ? fmtD(i.started) : '<span class="muted">Не указано</span>'}</dd>
+          <dt>Завершение</dt><dd>${i.state === 'finished' ? 'Работы завершены' : i.eta ? `${fmtD(i.eta)}${i.overdue ? ' <span class="t-bad">срок прошёл</span>' : ''}` : '<span class="muted">Срок завершения не определён</span>'}</dd>
+          <dt>Ответственный</dt><dd>${i.owner_name ? esc(i.owner_name) : '<span class="muted">Не назначен</span>'}</dd>
+          <dt>Обновлено</dt><dd class="num">${fmtDT(i.updated)}</dd></dl></button>`).join('')}</section>`;
+}
+
+async function openIssue(id, reload) {
+  openDrawer(`${drawerHead('Ремонт')}<div class="drawer-b">${skel(80)}${skel(200)}</div>`);
+  let i;
+  try { i = await api('issues/' + id); } catch (e) { return setDrawer(`${drawerHead('Ремонт')}<div class="drawer-b">${errorState(e)}</div>`); }
+  const role = S.user.role, me = S.user.tab;
+  const mine = role === 'master' && (!i.owner_tab || i.owner_tab === me);
+  const A = new Set();
+  if (role === 'master' && i.state === 'open') A.add('start');
+  if ((mine || role === 'commandant') && ['open', 'works', 'finished'].includes(i.state)) A.add('update');
+  if (mine && ['open', 'works'].includes(i.state)) A.add('finish');
+  if (role === 'commandant' && i.state === 'finished') { A.add('confirm'); A.add('resume'); }
+  if ((mine || role === 'commandant') && ['open', 'works', 'finished'].includes(i.state)) A.add('cancel');
+  const canComment = ['master', 'commandant'].includes(role);
+  const banner = i.avail === 'finished' ? `<div class="banner warning">${ic('clock')}<div><b>Работы завершены.</b> Объект откроется после того, как комендант подтвердит доступность.</div></div>`
+    : i.avail === 'closed' ? `<div class="banner danger">${ic('ban')}<div><b>Пользоваться запрещено.</b> Объект временно недоступен.</div></div>`
+      : i.avail === 'repair' ? `<div class="banner repair">${ic('wrench')}<div><b>Идёт ремонт.</b> Заселение${i.obj_kind === 'facility' ? ' и запись на занятия закрыты' : ' закрыто'}.</div></div>` : '';
+  setDrawer(`${drawerHead(esc(i.title), `${esc(i.obj_name || i.obj_id)} · ${esc(campName(i.camp))}`, i.avail ? avBadge(i.avail) : `<span class="badge outline">${esc(S.meta.issue_state[i.state])}</span>`)}
+    <div class="drawer-b">
+      ${banner}
+      <dl class="dl"><dt>Состояние работ</dt><dd>${esc(S.meta.issue_state[i.state])}${i.critical ? ' <span class="crit-tag">Критично</span>' : ''}</dd>
+        <dt>Пользование</dt><dd>${esc(S.meta.issue_impact[i.impact])}</dd>
+        ${i.descr ? `<dt>Описание</dt><dd>${esc(i.descr)}</dd>` : ''}
+        <dt>Начало ремонта</dt><dd>${i.started ? fmtD(i.started) : '<span class="muted">Не указано</span>'}</dd>
+        <dt>Планируемое завершение</dt><dd>${i.eta ? fmtD(i.eta) + (i.overdue ? ' <span class="t-bad">срок прошёл</span>' : '') : '<span class="muted">Срок завершения не определён</span>'}</dd>
+        <dt>Ответственный</dt><dd>${i.owner_name ? esc(i.owner_name) : '<span class="muted">Не назначен</span>'}</dd>
+        <dt>Отметил</dt><dd>${esc(i.author)} <span class="muted small">${fmtDT(i.created)}</span></dd>
+        ${i.request ? `<dt>Заявка</dt><dd><button class="linkbtn" data-req="${i.request.id}">#${i.request.id} ${esc(i.request.title)}</button> ${reqBadge(i.request.status)}</dd>` : ''}</dl>
+      ${A.has('update') ? `<details class="iss-edit"><summary>Изменить срок или ограничения</summary>
+        <div class="field"><label for="ie-eta">Планируемое завершение</label><input type="date" class="input" id="ie-eta" value="${i.eta || ''}" min="${S.meta.today}"><span class="muted small">Пусто, если срок неизвестен</span></div>
+        <div class="field"><label for="ie-imp">Можно ли пользоваться</label><select class="select" id="ie-imp">${Object.entries(S.meta.issue_impact).map(([k, l]) => `<option value="${k}" ${k === i.impact ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+        <label class="check"><input type="checkbox" id="ie-crit" ${i.critical ? 'checked' : ''}>Критичная неисправность</label>
+        <div><button class="btn dark sm" data-a="update">Сохранить</button></div></details>` : ''}
+      <section><div class="caps muted" style="margin-bottom:12px">История</div><div class="timeline">${i.events.map(e => `<div class="tl ${ISS_EV[e.kind] || ''}"><div>${esc(e.text)}</div><div class="m">${fmtDT(e.ts)} · ${esc(e.actor)}</div></div>`).join('')}</div></section>
+      ${canComment ? `<div class="field"><label for="ie-cm">Комментарий</label><textarea class="textarea" id="ie-cm" rows="2"></textarea><div><button class="btn sm outline" data-a="comment">Добавить</button></div></div>` : ''}
+    </div>
+    ${[...A].filter(a => a !== 'update').length ? `<div class="drawer-f">
+      ${A.has('cancel') ? '<button class="btn danger-outline" data-a="cancel">Отменить ремонт</button>' : ''}
+      ${A.has('resume') ? '<button class="btn outline" data-a="resume">Вернуть в работу</button>' : ''}
+      ${A.has('start') ? `<button class="btn primary" data-a="start">${ic('wrench')}Начать ремонт</button>` : ''}
+      ${A.has('finish') ? `<button class="btn primary" data-a="finish">${ic('check')}${i.impact === 'attention' ? 'Неисправность устранена' : 'Завершить ремонт'}</button>` : ''}
+      ${A.has('confirm') ? `<button class="btn primary" data-a="confirm">${ic('checkc')}Подтвердить доступность</button>` : ''}</div>` : ''}`);
+  drawerEl.onclick = async e => {
+    if (e.target.closest('[data-close]')) return closeDrawer();
+    const rq = e.target.closest('[data-req]');
+    if (rq) return openRequest(+rq.dataset.req, reload);
+    const b = e.target.closest('[data-a]');
+    if (!b) return;
+    const a = b.dataset.a;
+    const body = { action: a };
+    if (a === 'comment') { body.comment = $('#ie-cm').value.trim(); if (!body.comment) return $('#ie-cm').focus(); }
+    if (a === 'update') Object.assign(body, { eta: $('#ie-eta').value, impact: $('#ie-imp').value, critical: $('#ie-crit').checked });
+    if (['finish', 'cancel'].includes(a)) {
+      const c = await dialog({
+        title: a === 'finish' ? 'Завершить ремонт' : 'Отменить ремонт', danger: a === 'cancel',
+        body: a === 'finish' ? (i.impact === 'attention' ? 'Что сделано?' : 'Что сделано? Объект откроется после подтверждения коменданта.') : 'Почему ремонт отменяется?',
+        ok: a === 'finish' ? 'Завершить' : 'Отменить ремонт', cancel: 'Назад', input: { label: 'Комментарий', required: true },
+      });
+      if (c === null) return;
+      body.comment = c;
+    }
+    if (a === 'confirm') {
+      const ok = await dialog({ title: 'Подтвердить доступность?', body: `${esc(i.obj_name)} снова станет доступен${i.obj_kind === 'room' ? ' для заселения' : ' для записи'}${i.obj_kind === 'room' ? ', если в комнате нет других незавершённых работ' : ''}.`, ok: 'Подтвердить' });
+      if (!ok) return;
+    }
+    b.classList.add('loading');
+    try {
+      await api(`issues/${id}/action`, { method: 'POST', body });
+    } catch (err) {
+      b.classList.remove('loading');
+      if (err.code === 'ROOM_OCCUPIED' && a === 'update') {
+        const ok = await dialog({ title: 'В комнате есть проживающие', danger: true, ok: 'Всё равно закрыть', body: `Их нужно будет переселить:<br><br>${err.details.residents.map(x => `• ${esc(x.fio)} (№ ${esc(x.pid)})`).join('<br>')}` });
+        if (!ok) return;
+        try { await api(`issues/${id}/action`, { method: 'POST', body: { ...body, confirm: true } }); } catch (e2) { return toast('error', 'Не сохранено', e2.message); }
+      } else { toast('error', 'Не выполнено', err.message, 6000); if (err.code === 'BAD_STATE') openIssue(id, reload); return; }
+    }
+    toast('success', { start: 'Ремонт начат', update: 'Изменения сохранены', finish: i.impact === 'attention' ? 'Неисправность устранена' : 'Ремонт завершён', confirm: 'Объект снова доступен', resume: 'Работы возобновлены', cancel: 'Ремонт отменён', comment: 'Комментарий добавлен' }[a],
+      a === 'finish' && i.impact !== 'attention' ? 'Ждёт подтверждения коменданта' : '');
+    pollNotices();
+    reload && reload();
+    openIssue(id, reload);
+  };
+}
+
+async function issueForm({ kind = 'room', obj = '', request_id = null, impact = 'repair', title = '', reload } = {}) {
+  const role = S.user.role;
+  let rooms = [], fac = [];
+  try { [rooms, fac] = await Promise.all([api('rooms').then(d => d.rooms.map(r => r.id)), api('sport/facilities')]); } catch { /* ввод вручную */ }
+  const f = { kind, impact };
+  const IMP = {
+    attention: ['Пользоваться можно', 'Неисправность есть, но объект работает. Например, не греет одна батарея'],
+    repair: ['Идёт ремонт', 'Комната закрыта для заселения, спортобъект для записи'],
+    closed: ['Пользоваться запрещено', 'Опасно или невозможно: нет воды, света, авария'],
+  };
+  openDrawer(`${drawerHead('Отметить неисправность', request_id ? `По заявке #${request_id}` : 'Состояние сразу увидят все, кто откроет объект')}
+    <form class="drawer-b" id="if">
+      ${request_id ? '' : `<div class="seg" role="group" aria-label="Объект"><button type="button" data-kind="room" aria-pressed="${kind === 'room'}">${ic('door', 'sm')}Комната</button><button type="button" data-kind="facility" aria-pressed="${kind === 'facility'}">${ic('dumbbell', 'sm')}Спортобъект</button></div>`}
+      <div class="field" data-for="room" ${kind === 'room' ? '' : 'hidden'}><label for="if-room">Комната</label><input class="input" id="if-room" list="if-rooms" value="${esc(kind === 'room' ? obj : '')}" placeholder="П2-308" ${request_id ? 'readonly' : ''}><datalist id="if-rooms">${rooms.map(r => `<option value="${r}">`).join('')}</datalist></div>
+      <div class="field" data-for="facility" ${kind === 'facility' ? '' : 'hidden'}><label for="if-fac">Спортобъект</label><select class="select" id="if-fac">${fac.map(x => `<option value="${x.id}" ${String(x.id) === String(obj) ? 'selected' : ''}>${esc(x.name)} · ${esc(campShort(x.camp))}</option>`).join('')}</select></div>
+      <div class="field"><label for="if-title">Что неисправно</label><input class="input" id="if-title" maxlength="120" value="${esc(title)}" placeholder="Течь в санузле"></div>
+      <div class="field"><label for="if-descr">Подробности</label><textarea class="textarea" id="if-descr" rows="2"></textarea></div>
+      <div class="field"><span class="label">Можно ли пользоваться</span><div class="prio-pick">${Object.entries(IMP).map(([k, [l, h]]) => `<label><input type="radio" name="imp" value="${k}" ${k === impact ? 'checked' : ''}><div><b>${l}</b><span>${h}</span></div></label>`).join('')}</div></div>
+      <div class="field"><label for="if-eta">Планируемое завершение</label><input type="date" class="input" id="if-eta" min="${S.meta.today}"><span class="muted small">Оставьте пустым, если срок неизвестен. Система так и напишет.</span></div>
+      <label class="check"><input type="checkbox" id="if-crit">Критичная неисправность</label>
+      ${role === 'master' ? '<label class="check"><input type="checkbox" id="if-start" checked>Я начинаю ремонт сейчас</label>' : ''}
+      <div class="err" id="if-err" hidden></div>
+    </form>
+    <div class="drawer-f"><button class="btn outline" data-close>Отмена</button><button class="btn primary" data-send>Сохранить</button></div>`, {
+    onClick: async e => {
+      const k = e.target.closest('[data-kind]');
+      if (k) { f.kind = k.dataset.kind; $$('[data-kind]').forEach(b => b.setAttribute('aria-pressed', b === k ? 'true' : 'false')); $$('[data-for]').forEach(x => x.hidden = x.dataset.for !== f.kind); return; }
+      const s = e.target.closest('[data-send]');
+      if (!s) return;
+      const body = {
+        obj_kind: f.kind, obj_id: f.kind === 'room' ? $('#if-room').value.trim() : $('#if-fac').value, title: $('#if-title').value.trim(),
+        descr: $('#if-descr').value, impact: $('input[name=imp]:checked').value, eta: $('#if-eta').value, critical: $('#if-crit').checked,
+        start: !!$('#if-start')?.checked, request_id,
+      };
+      const showErr = m => { const re = $('#if-err'); re.hidden = false; re.innerHTML = `${ic('alert', 'sm')}<span>${esc(m)}</span>`; };
+      if (!body.obj_id) return showErr('Укажите объект');
+      if (body.title.length < 3) return showErr('Опишите, что неисправно');
+      s.classList.add('loading');
+      const send = async extra => api('issues', { method: 'POST', body: { ...body, ...extra } });
+      let r;
+      try { r = await send(); } catch (er) {
+        s.classList.remove('loading');
+        if (er.code !== 'ROOM_OCCUPIED') return showErr(er.message);
+        const ok = await dialog({ title: 'В комнате есть проживающие', danger: true, ok: 'Всё равно закрыть', body: `Комната закроется для заселения. Жильцов нужно будет переселить:<br><br>${er.details.residents.map(x => `• ${esc(x.fio)} (№ ${esc(x.pid)}), ${fmtDs(x.start)}–${fmtDs(x.end)}`).join('<br>')}` });
+        if (!ok) return;
+        try { r = await send({ confirm: true }); } catch (e2) { return showErr(e2.message); }
+      }
+      closeDrawer();
+      toast('success', 'Неисправность отмечена', `${r.obj_name}: ${AV[r.avail][0].toLowerCase()}`);
+      pollNotices();
+      reload ? reload() : (location.hash.startsWith('#/repairs') ? route() : go('repairs'));
+    },
+  });
+}
+
+// ── Уведомления: внутри приложения, без внешних сервисов. Опрос сервера раз в 30 секунд ──
+const NOTICE_TEXT = { created: 'Отмечена неисправность', start: 'Начат ремонт', impact: 'Изменилась доступность', eta: 'Изменился срок', finish: 'Ремонт завершён', resolved: 'Объект снова доступен', cancel: 'Ремонт отменён', resume: 'Работы возобновлены' };
+async function pollNotices(first) {
+  if (!S.token || !$('[data-bell]')) return;
+  let n;
+  try { n = await api('notices', { retries: 0 }); } catch { return; }
+  S.notices = n;
+  const b = $('[data-bell]');
+  b.classList.toggle('has', n.unread > 0);
+  $('.bell-n', b).textContent = n.unread > 99 ? '99+' : n.unread || '';
+  b.setAttribute('aria-label', n.unread ? `Уведомления: ${n.unread} новых` : 'Уведомления');
+  const prev = S.noticeMax ?? n.max_id;
+  S.noticeMax = n.max_id;
+  if (first || n.max_id <= prev) return;
+  const fresh = n.items.filter(x => x.id > prev && x.actor !== S.user.name);
+  if (!fresh.length) return;
+  const x = fresh[0];
+  toast(['finish', 'resolved'].includes(x.kind) ? 'success' : 'warning', `${NOTICE_TEXT[x.kind] || 'Ремонт'}: ${x.obj_name || ''}`, x.text.slice(0, 120));
+  const { page } = parseHash();
+  if (['rooms', 'overview', 'repairs', 'home', 'sport'].includes(page) && !drawerEl && !$('.modal')) route();
+}
+function openNotices() {
+  const n = S.notices || { items: [], unread: 0 };
+  openDrawer(`${drawerHead('Уведомления', 'Ремонты и доступность помещений')}
+    <div class="drawer-b">${n.items.length ? `<div class="ntc-list">${n.items.map(x => `<button class="ntc ${x.new ? 'new' : ''} k-${x.kind}" data-issue="${x.issue_id}">
+      <span class="ntc-k">${NOTICE_TEXT[x.kind] || 'Ремонт'}</span><b>${esc(x.obj_name || '')}</b><span class="ntc-t">${esc(x.text)}</span><span class="m">${fmtDT(x.ts)} · ${esc(x.actor)}</span></button>`).join('')}</div>`
+      : state('empty', 'Уведомлений нет', 'Здесь появятся начало и завершение ремонтов.')}</div>
+    <div class="drawer-f"><a class="btn outline" href="#/repairs" data-close>Все ремонты</a></div>`, {
+    onClick: e => { const it = e.target.closest('[data-issue]'); if (it) openIssue(+it.dataset.issue, () => { const { page } = parseHash(); if (page === 'repairs') route(); }); },
+  });
+  if (n.max_id && n.unread) api('notices', { method: 'POST', body: { last_id: n.max_id } }).then(() => pollNotices(true)).catch(() => {});
+}
+
 route();
