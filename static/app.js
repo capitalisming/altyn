@@ -566,28 +566,28 @@ function tween(el, from, to, dur) {
 // Горизонтали рельефа: процедурные замкнутые линии вокруг двух вершин.
 // Чем выше лагерь, тем больше горизонталей. Линии прорисовываются, затем по ним проходит волна.
 function drawTopo(svg, rings, seed) {
-  const W = 760, H = 340;
+  const W = 1240, H = 360;
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
   svg.setAttribute('preserveAspectRatio', 'xMaxYMid slice');
   const rnd = (() => { let s = seed; return () => (s = (s * 9301 + 49297) % 233280) / 233280; })();
-  const peaks = [{ x: 520 + rnd() * 60, y: 130 + rnd() * 50, k: 1 }, { x: 300 + rnd() * 60, y: 250 + rnd() * 40, k: .62 }];
+  const peaks = [{ x: 860 + rnd() * 80, y: 140 + rnd() * 50, k: 1 }, { x: 520 + rnd() * 70, y: 270 + rnd() * 40, k: .62 }];
   const harm = peaks.map(() => [1, 2, 3, 5].map(n => ({ n, a: rnd() * .22 / Math.sqrt(n), p: rnd() * 6.28 })));
   let paths = '', idx = 0;
   peaks.forEach((pk, pi) => {
-    const count = Math.round(rings * pk.k);
+    const count = Math.round(rings * pk.k * (pi ? 1.2 : 2.7));
     for (let r = 1; r <= count; r++) {
-      const R = 14 + r * (pi ? 19 : 23);
+      const R = 12 + r * (pi ? 17 : 17);
       let dStr = '';
       const N = 72;
       for (let j = 0; j <= N; j++) {
         const t = j / N * Math.PI * 2;
         let m = 1;
         harm[pi].forEach(h => { m += h.a * Math.sin(h.n * t + h.p + r * .18); });
-        const x = pk.x + Math.cos(t) * R * m * 1.35, y = pk.y + Math.sin(t) * R * m * .82;
+        const x = pk.x + Math.cos(t) * R * m * 1.35, y = pk.y + Math.sin(t) * R * m * .95;
         dStr += (j ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1);
       }
       const major = r % 5 === 0;
-      paths += `<path d="${dStr}Z" pathLength="1" class="${major ? 'mj' : ''}" style="--r:${r};--d:${idx * 45}ms"/>`;
+      paths += `<path d="${dStr}Z" pathLength="1" class="${major ? 'mj' : ''}" style="--r:${r};--d:${idx * 28}ms"/>`;
       idx++;
     }
   });
@@ -1436,12 +1436,14 @@ async function pHome(el, q, v) {
   }
   const total = daysBetween(st.start, st.end), passed = Math.max(0, Math.min(total, daysBetween(st.start, S.meta.today) + 1));
   el.innerHTML = `<div class="grid" style="grid-template-columns:minmax(0,3fr) minmax(0,2fr)" id="h-grid">
-    <section class="hero-room">
-      <div class="caps" style="color:var(--text-inverted-2)">${esc(campName(st.camp))} · ${esc(campSub(st.camp))}</div>
-      <div class="room-n num"><span style="font-size:.42em;letter-spacing:0;opacity:.6;margin-right:10px">комната</span>${esc(roomNo(st.room.id))}<small>кровать ${esc(st.bed.split('-').pop())}</small></div>
-      <div class="row wrap" style="gap:8px">${shiftChip(e.shift)}${st.room.women ? '<span class="badge yellow">Женский этаж</span>' : ''}</div>
-      <div class="facts"><div><b>${fmtDL(st.start)} – ${fmtDL(st.end)}</b>вахта</div><div><b>День ${passed} из ${total}</b>до выезда ${plural(Math.max(0, daysBetween(S.meta.today, st.end)), ['день', 'дня', 'дней'])}</div><div><b>${esc(bldName(st.room.building))}</b>корпус ${esc(st.room.building)}, ${st.room.floor} этаж</div></div>
-      <div class="meter"><i style="width:${pct(passed, total)}%"></i></div>
+    <section class="hero-room" id="hero">
+      <svg class="topo" id="h-topo" aria-hidden="true"></svg>
+      <div class="hr-cap caps">${esc(campName(st.camp))} · ${esc(campSub(st.camp))}</div>
+      <div class="hr-label">комната</div>
+      <div class="hr-num num" aria-label="Комната ${esc(roomNo(st.room.id))}">${[...roomNo(st.room.id)].map((ch, i) => /\d/.test(ch) ? `<span class="dg" style="--i:${i}" data-d="${ch}"><b>${[0,1,2,3,4,5,6,7,8,9].map(n => `<i>${n}</i>`).join('')}</b></span>` : `<span class="dg-s">${esc(ch)}</span>`).join('')}<small class="hr-bed">кровать ${esc(st.bed.split('-').pop())}</small></div>
+      <div class="row wrap hr-tags" style="gap:8px">${shiftChip(e.shift)}${st.room.women ? '<span class="badge yellow">Женский этаж</span>' : ''}</div>
+      <div class="facts hr-facts"><div><b>${fmtDL(st.start)} – ${fmtDL(st.end)}</b>вахта</div><div><b>День <span id="hr-day">0</span> из ${total}</b>до выезда ${plural(Math.max(0, daysBetween(S.meta.today, st.end)), ['день', 'дня', 'дней'])}</div><div><b>${esc(bldName(st.room.building))}</b>корпус ${esc(st.room.building)}, ${st.room.floor} этаж</div></div>
+      <div class="hr-track"><i class="hr-fill" id="hr-fill"></i><span class="hr-dot" id="hr-dot"></span></div>
     </section>
     <section class="card"><div class="card-h"><h2>Соседи</h2></div>
       <div class="list">${st.roommates.length ? st.roommates.map(m => `<div class="li">${ic('user')}<div class="grow">${esc(m.fio)}<div class="muted small">кровать ${esc(m.bed)}</div></div></div>`).join('') : '<p class="muted small">Вы живёте один</p>'}
@@ -1458,6 +1460,32 @@ async function pHome(el, q, v) {
   </div>`;
   if (window.innerWidth < 1000) $('#h-grid').style.gridTemplateColumns = '1fr';
   el.onclick = ev => { if (ev.target.closest('[data-new]')) newRequestDrawer({ room: st.room.id, reload: () => pHome(el, q, v) }); };
+  // ── движение ──
+  const hero = $('#hero'), still = reduced();
+  drawTopo($('#h-topo'), st.camp === CAMP_P ? 10 : 14, st.camp === CAMP_P ? 1800 : 2700);
+  const w = Math.round(pct(passed, total));
+  if (still) {
+    $$('.dg', hero).forEach(d => { d.style.setProperty('--n', d.dataset.d); d.classList.add('set'); });
+    $('#hr-day').textContent = passed; $('#hr-fill').style.width = w + '%'; $('#hr-dot').style.left = w + '%'; hero.classList.add('go');
+  } else {
+    requestAnimationFrame(() => {
+      hero.classList.add('go');
+      $$('.dg', hero).forEach(d => { d.style.setProperty('--n', d.dataset.d); d.classList.add('set'); });
+      $('#hr-fill').style.width = w + '%'; $('#hr-dot').style.left = w + '%';
+      tween($('#hr-day'), 0, passed, 1400);
+    });
+    // лёгкий параллакс: рельеф и цифра следуют за курсором
+    let raf = 0, rect = null;
+    hero.addEventListener('pointerenter', () => { rect = hero.getBoundingClientRect(); });
+    hero.addEventListener('pointermove', ev => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0; const r = rect || hero.getBoundingClientRect(), x = (ev.clientX - r.left) / r.width - .5, y = (ev.clientY - r.top) / r.height - .5;
+        hero.style.setProperty('--px', (x * 26).toFixed(1) + 'px'); hero.style.setProperty('--py', (y * 16).toFixed(1) + 'px');
+      });
+    });
+    hero.addEventListener('pointerleave', () => { hero.style.setProperty('--px', '0px'); hero.style.setProperty('--py', '0px'); });
+  }
 }
 
 // ───────────────────────── Спорт: вахтовик ─────────────────────────
@@ -1523,15 +1551,15 @@ async function pSport(el, q, v) {
 function slot(s, e, flash) {
   const low = s.free > 0 && s.free <= 3;
   let btn;
-  if (s.mine) btn = s.past ? `<span class="badge success lg">${ic('check')}Были записаны</span>` : `<button class="btn ghost" data-cancel="${s.id}">Отменить</button>`;
-  else if (s.past) btn = '<button class="btn" disabled>Прошло</button>';
-  else if (s.free <= 0) btn = '<button class="btn" disabled>Мест нет</button>';
-  else if (!s.on_site) btn = '<button class="btn" disabled title="В эту дату вы не на вахте">Не на вахте</button>';
-  else btn = `<button class="btn outline" data-book="${s.id}" aria-label="Записаться: ${esc(s.facility)}, ${s.start}">Записаться</button>`;
+  if (s.mine) btn = s.past ? `<span class="slot-note">${ic('check', 'sm')}Были записаны</span>` : `<button class="btn quiet" data-cancel="${s.id}">Отменить</button>`;
+  else if (s.past) btn = '<span class="slot-note">Прошло</span>';
+  else if (s.free <= 0) btn = '<span class="slot-note">Мест нет</span>';
+  else if (!s.on_site) btn = '<span class="slot-note">Не на вахте</span>';
+  else btn =  `<button class="btn primary" data-book="${s.id}" aria-label="Записаться: ${esc(s.facility)}, ${s.start}">Записаться</button>`;
   return `<div class="slot ${s.mine ? 'mine' : ''} ${s.free <= 0 && !s.mine ? 'full' : ''} ${s.past ? 'past' : ''} ${flash ? 'just' : ''}" data-sid="${s.id}">
     <div class="time num">${s.start}<small>до ${s.end}</small></div>
-    <div class="what"><b>${esc(s.facility)}${s.mine ? `<span class="badge success">${ic('check')}Вы записаны</span>` : ''}</b><span class="muted small">${esc(s.type)} · ${esc(short(s.instructor))}</span>
-      ${s.shift_conflict && !s.past ? `<span class="warn">${ic('info', 'sm')}Во время вашей смены</span>` : ''}</div>
+    <div class="what"><b>${esc(s.facility)}${s.mine ? `<span class="mine-tag">${ic('check', 'sm')}Вы записаны</span>` : ''}</b><span class="muted small">${esc(s.type)} · ${esc(short(s.instructor))}</span>
+      ${s.shift_conflict && !s.past ? `<span class="warn">Совпадает со сменой</span>` : ''}</div>
     <div class="cap"><div class="meter"><i class="${s.free <= 0 ? 'g' : low ? 'o2' : 'n'}" style="width:${pct(s.booked, s.capacity)}%"></i></div>
       <span class="num">${s.free <= 0 ? '<b>Мест нет</b>' : low ? `<b class="t-warn">Осталось ${s.free}</b>` : `Свободно ${s.free}`} из ${s.capacity}</span></div>
     ${btn}</div>`;
