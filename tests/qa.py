@@ -109,7 +109,7 @@ def upload(token, name, raw, policy="soft"):
 def main():
     import urllib.parse  # noqa
     tmp = tempfile.mkdtemp()
-    env = {**os.environ, "ALTYN_DB": os.path.join(tmp, "qa.db"), "ALTYN_PORT": str(PORT), "ALTYN_RESET": "1"}
+    env = {**os.environ, "ALTYN_DB": os.path.join(tmp, "qa.db"), "ALTYN_PORT": str(PORT), "ALTYN_RESET": "1", "ALTYN_BACKUPS": os.path.join(tmp, "bk")}
     srv = subprocess.Popen([sys.executable, os.path.join(ROOT, "server.py")], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         for _ in range(50):
@@ -258,6 +258,56 @@ def main():
         check("Повторное действие в неверном статусе · 409 BAD_STATE", s == 409 and d["error"]["code"] == "BAD_STATE", d)
         s, d = req(f"requests/{rid}/action", {"action": "confirm"}, token=w)
         check("Автор подтверждает, заявка закрыта, история из 5 событий", s == 200 and d["status"] == "closed" and len(d["events"]) == 5, d.get("events"))
+
+        print("Терминал «Взгляд»")
+        import sqlite3 as _sq
+        _c = _sq.connect(os.path.join(tmp, "qa.db"))
+        _tab, = _c.execute("SELECT tab FROM employees WHERE camp='Пионерский лагерь' LIMIT 1").fetchone()
+        _sid, = _c.execute("SELECT s.id FROM sessions s JOIN facilities f ON f.id=s.facility_id WHERE f.name='Фитнес-зал' AND f.camp='Пионерский лагерь' AND s.date='2026-12-10' LIMIT 1").fetchone()
+        _c.execute("INSERT INTO bookings(session_id,tab,status,created,updated) VALUES(?,?,'booked','x','x')", (_sid, _tab))
+        _c.commit(); _c.close()
+        DK = {"X-Device-Key": "altyn-demo-device"}
+        s, d = req("device/pass", {"tab": _tab, "facility": "Фитнес-зал"}, headers=DK)
+        check("Проход по взгляду отмечает явку по записи", s == 200 and d["result"] == "attended", d)
+        s, d = req("device/pass", {"tab": _tab, "facility": "Фитнес-зал"}, headers=DK)
+        check("Повторный проход не дублирует отметку", s == 200 and d["result"] == "attended" and d["already"], d)
+        s, d = req("device/pass", {"tab": _tab, "facility": "Футбол"}, headers=DK)
+        check("Проход на объект без записи помечен «нет записи»", s == 200 and d["result"] == "no_booking", d)
+        s, j = req("journal?limit=50", token=com)
+        check("Проходы попали в журнал", {"Проход по взгляду", "Проход без записи"} <= {x["action"] for x in j})
+        s, d = req("device/pass", {"tab": "1", "facility": "Фитнес-зал"})
+        check("Проход без ключа устройства · 401", s == 401, d)
+        s, d = req("device/pass", {"tab": "999999", "facility": "Фитнес-зал"}, headers={"X-Device-Key": "altyn-demo-device"})
+        check("Неизвестный табельный · 404", s == 404, d)
+
+        print("Журнал и резервные копии")
+        s, j = req("journal?limit=500", token=com)
+        acts = {x["action"] for x in j}
+        check("Журнал фиксирует вход, заявку и действие по заявке", {"Вход", "Заявка создана", "Заявка: действие"} <= acts, acts)
+        s, d = req("journal", token=w)
+        check("Вахтовик журнал не видит (403), отказ записан", s == 403)
+        s, j2 = req("journal?limit=500", token=com)
+        check("Отказ в доступе попал в журнал", any(x["action"] == "Отказ в доступе" for x in j2))
+        s, v = req("journal/verify", token=com)
+        check("Цепочка журнала цела", s == 200 and v["ok"] and v["checked"] > 5, v)
+        s, b = req("backups", {}, token=com)
+        check("Резервная копия создаётся из интерфейса", s == 200 and b["bytes"] > 10000, b)
+        s, lst = req("backups", token=com)
+        check("Список копий содержит новую", any(x["name"] == b["name"] for x in lst))
+        dbp = os.path.join(tmp, "qa.db")
+        import sqlite3
+        c = sqlite3.connect(dbp)
+        c.execute("UPDATE journal SET details='подделка' WHERE id=(SELECT min(id) FROM journal WHERE hash IS NOT NULL)")
+        c.commit(); c.close()
+        s, v = req("journal/verify", token=com)
+        check("Подделка записи журнала обнаруживается", s == 200 and v["ok"] is False and "изменена" in v["message"], v)
+        srv.terminate(); srv.wait(5)
+        rr = subprocess.run([sys.executable, os.path.join(ROOT, "server.py"), "restore", os.path.join(tmp, "bk", b["name"])],
+                            env=env, capture_output=True, text=True)
+        check("Восстановление из копии выполняется", rr.returncode == 0, rr.stderr)
+        code = ("import sys,os;sys.path.insert(0,%r);import server;c=server.connect();print(server.journal_verify(c)['ok'])" % ROOT)
+        vr = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True)
+        check("После восстановления журнал снова цел", vr.stdout.strip() == "True", vr.stdout + vr.stderr)
     finally:
         srv.terminate()
         srv.wait(5)
